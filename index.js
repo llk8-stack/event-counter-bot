@@ -18,6 +18,31 @@ const ALLOWED_ORGANIZERS = [
   'ali aim',
   'queen haifa',
   'wolf ekab',
+  'dr abdullah',
+  'kenano kenan',
+  'dana bandar',
+  'jahan fawzi',
+  'mr yeslm',
+];
+
+// الهيكل الإداري للنموذج الثابت
+const ADMIN_HEADS = [
+  { key: 'kurdo', label: 'Kurdo ali', role: 'admin', evaluation: null },
+];
+
+const EVENT_MANAGEMENT = [
+  { key: 'abood', label: 'Dr Abood', role: 'management', evaluation: 'لا يوجد تقييم بعذر' },
+];
+
+const TEAM_MEMBERS = [
+  { key: 'abdullah', label: 'Dr ABDULLAH', evaluation: 'لا يوجد تقييم بعذر' },
+  { key: 'ali_aim', label: 'Ali Aim', evaluation: 'ممتاز' },
+  { key: 'kenano', label: 'Kenano kenan', evaluation: 'لايوجد تقيم بعذر' },
+  { key: 'queen_haifa', label: 'Queen Haifa', evaluation: 'ممتاز' },
+  { key: 'dana', label: 'Dana Bandar', evaluation: 'لايوجد تقيم بعذر' },
+  { key: 'hossein', label: 'Sir Hossein', evaluation: 'ضعيف' },
+  { key: 'jahan', label: 'Jahan Fawzi', evaluation: 'لا يوجد تقييم انفصل' },
+  { key: 'yeslm', label: 'Mr Yeslm', evaluation: 'جيد كمتدرب' },
 ];
 // ========================================================
 
@@ -91,12 +116,10 @@ function extractEventsList(rawEventsText) {
   const cleanedRaw = String(rawEventsText || '').trim();
   if (!cleanedRaw) return [];
 
-  const parts = cleanedRaw
+  return cleanedRaw
     .split(/\s*(?:\+|[-–—]+|[،,;؛'’]+|\s+و\s+)\s*/u)
     .map((part) => cleanDisplayName(part))
     .filter((part) => part.length > 0);
-
-  return parts;
 }
 
 function isSamePersonExactOrTokens(a, b) {
@@ -420,6 +443,98 @@ function addStat(bucket, displayName, count) {
   bucket[key] = { name: displayName, count };
 }
 
+function getStatCount(bucket, personLabel) {
+  let aliases = [personLabel];
+  if (matchesAnyName(personLabel, KURDO_NAMES)) aliases = KURDO_NAMES;
+  if (matchesAnyName(personLabel, ABOOD_NAMES)) aliases = ABOOD_NAMES;
+
+  let total = 0;
+  for (const item of Object.values(bucket)) {
+    const itemName = item.name || '';
+    if (
+      aliases.some((alias) => isSamePersonExactOrTokens(itemName, alias)) ||
+      isSamePersonExactOrTokens(itemName, personLabel)
+    ) {
+      total += Number(item.count || 0);
+    }
+  }
+  return total;
+}
+
+function buildAdminReportText(stats) {
+  const kurdoLead = getStatCount(stats.leadership, 'Kurdo ali');
+  const kurdoSup = getStatCount(stats.supervision, 'Kurdo ali');
+
+  const aboodLead = getStatCount(stats.leadership, 'Dr Abood');
+  const aboodSup = getStatCount(stats.supervision, 'Dr Abood');
+
+  const totalWeekEvents = Object.values(stats.leadership).reduce(
+    (sum, item) => sum + Number(item.count || 0),
+    0
+  );
+
+  const membersBlock = TEAM_MEMBERS.map((m) => {
+    const lead = getStatCount(stats.leadership, m.label);
+    const org = getStatCount(stats.organization, m.label);
+    return (
+      `${m.label}\n` +
+      `👑 القياده: ${lead}\n` +
+      `🎉 تنظيم: ${org}\n` +
+      `⭐ التقييم: ${m.evaluation}`
+    );
+  }).join('\n\n');
+
+  return (
+    `👑التقرير الاداري\n\n` +
+    `Kurdo ali\n` +
+    `👑 القياده: ${kurdoLead}\n` +
+    `🎉 اشراف: ${kurdoSup}\n\n` +
+    `---------------\n` +
+    `ادارة فريق فعاليات\n` +
+    `ـــــــــــــــــــــــــــــ\n\n` +
+    `Dr Abood\n` +
+    `👑 القياده: ${aboodLead}\n` +
+    `🎉 اشراف: ${aboodSup}\n` +
+    `⭐ التقييم: لا يوجد تقييم بعذر\n\n` +
+    `--------------------------------\n\n` +
+    `الاعضاء:\n` +
+    `------------------------\n\n` +
+    `${membersBlock}\n\n` +
+    `عدد فعاليات هاد الاسبوع:${totalWeekEvents}\n\n` +
+    `🌟 ختام التقرير\n\n` +
+    `ونسعى خلال الفترة المقبلة إلى تطوير الأداء، ورفع مستوى الإنجاز، وتعزيز روح التعاون والعمل الجماعي، بما يحقق المزيد من النجاحات والإنجازات لفريق الفعاليات الطبية.\n\n` +
+    `معًا نحو مزيدٍ من التميز والنجاح.`
+  );
+}
+
+async function sendLongReply(message, fullText) {
+  const maxLen = 1900;
+  if (fullText.length <= maxLen) {
+    await message.reply(fullText);
+    return;
+  }
+
+  const chunks = [];
+  let current = '';
+  for (const line of fullText.split('\n')) {
+    if ((current + '\n' + line).length > maxLen) {
+      if (current) chunks.push(current);
+      current = line;
+    } else {
+      current = current ? `${current}\n${line}` : line;
+    }
+  }
+  if (current) chunks.push(current);
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (i === 0) {
+      await message.reply(chunks[i]);
+    } else {
+      await message.channel.send(chunks[i]);
+    }
+  }
+}
+
 client.once(Events.ClientReady, (c) => {
   console.log(`✅ البوت جاهز ويعمل باسم: ${c.user.tag}`);
 });
@@ -439,21 +554,8 @@ client.on(Events.MessageCreate, async (message) => {
       normalizedCmd === 'احصاءات'
     ) {
       const stats = loadStats();
-
-      const formatSection = (bucket) => {
-        const entries = Object.values(bucket).sort((a, b) => b.count - a.count);
-        if (entries.length === 0) return 'لا يوجد بيانات بعد.';
-        return entries
-          .map((item, i) => `${i + 1}. **${item.name}** : ${item.count}`)
-          .join('\n');
-      };
-
-      await message.reply(
-        `📊 **إحصائيات الفعاليات**\n\n` +
-          `👑 **القيادة:**\n${formatSection(stats.leadership)}\n\n` +
-          `🎉 **التنظيم:**\n${formatSection(stats.organization)}\n\n` +
-          `🪖 **الإشراف:**\n${formatSection(stats.supervision)}`
-      );
+      const reportText = buildAdminReportText(stats);
+      await sendLongReply(message, reportText);
       return;
     }
 
