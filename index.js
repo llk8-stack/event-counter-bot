@@ -8,16 +8,24 @@ const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
-// أسماء/ألقاب القائد والنائب المسموح لهم في خانة الإشراف
-const LEADERS_AND_DEPUTIES = [
+// المشرفون المسموح لهم فقط (أنت وكوردو)
+const ALLOWED_SUPERVISORS = [
   'kurdo ali',
   'kurdo',
   'dr abood',
   'abood',
 ];
+
+// الأسماء المعتمدة للتنظيم فقط (عدّل أو أضف حسب حاجتك)
+const ALLOWED_ORGANIZERS = [
+  'sir hossein',
+  'ali aim',
+  'queen haifa',
+  'wolf ekab',
+];
 // ========================================================
 
-// فتح منفذ HTTP ليتوافق مع Web Service في Render
+// خادم HTTP بسيط ليتوافق مع Web Service في Render
 http
   .createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -54,9 +62,11 @@ function saveStats(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
+// توحيد النص لتجاهل الهمزات، التاء المربوطة/الهاء، الأرقام الترتيبية، والمسافات الزائدة
 function normalizeArabicAndText(str) {
   return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
+    .replace(/^\s*\d+\s*[-–—.)]*\s*/u, '')
     .toLowerCase()
     .replace(/[أإآا]/g, 'ا')
     .replace(/[ةه]/g, 'ه')
@@ -71,6 +81,7 @@ function normalizeArabicAndText(str) {
 function cleanDisplayName(str) {
   return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
+    .replace(/^\s*\d+\s*[-–—.)]*\s*/u, '')
     .replace(/[^\p{L}\p{N}\s+@./-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -78,6 +89,34 @@ function cleanDisplayName(str) {
 
 function normalizeKey(name) {
   return normalizeArabicAndText(name);
+}
+
+// مقارنة مرنة تراعي اختلافات الإملاء الطفيفة أو المسافات أو الأرقام
+function isSamePersonFlexible(a, b) {
+  const ka = normalizeKey(a);
+  const kb = normalizeKey(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+
+  const tokensA = ka.split(' ').filter(Boolean);
+  const tokensB = kb.split(' ').filter(Boolean);
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+
+  const matchToken = (t1, t2) => {
+    if (t1 === t2) return true;
+    if (t1.length >= 3 && t2.length >= 3 && (t1.includes(t2) || t2.includes(t1))) {
+      return true;
+    }
+    return false;
+  };
+
+  const allAInB = tokensA.every((ta) => tokensB.some((tb) => matchToken(ta, tb)));
+  const allBInA = tokensB.every((tb) => tokensA.some((ta) => matchToken(ta, tb)));
+  return allAInB || allBInA;
+}
+
+function isInListFlexible(person, list) {
+  return list.some((item) => isSamePersonFlexible(person, item));
 }
 
 function splitPeople(rawValue) {
@@ -88,7 +127,18 @@ function splitPeople(rawValue) {
     .filter(
       (p) =>
         p.length > 0 &&
-        !['لا يوجد', 'بدون', '-', 'none'].includes(normalizeKey(p))
+        ![
+          'لا يوجد',
+          'لايوجد',
+          'بدون',
+          'مافي',
+          'ما في',
+          'فاضي',
+          'لا شيء',
+          'لاشيء',
+          '-',
+          'none',
+        ].includes(normalizeKey(p))
     );
 }
 
@@ -112,8 +162,8 @@ function parseReport(content) {
   let dateValue = null;
   let declaredParticipantsCount = null;
   let leadershipList = [];
-  let organizersList = [];
-  let supervisionList = [];
+  let rawOrganizersList = [];
+  let rawSupervisionList = [];
   let participantsNames = [];
   let readingParticipantsSection = false;
 
@@ -168,12 +218,22 @@ function parseReport(content) {
       leadershipList = splitPeople(rawLeader);
     } else if (nLine.includes('تنظيم')) {
       const rawOrg = line.split(':').slice(1).join(':').trim();
-      organizersList = splitPeople(rawOrg);
+      rawOrganizersList = splitPeople(rawOrg);
     } else if (nLine.includes('اشراف')) {
       const rawSup = line.split(':').slice(1).join(':').trim();
-      supervisionList = splitPeople(rawSup);
+      rawSupervisionList = splitPeople(rawSup);
     }
   }
+
+  // استبعاد قائد الفعالية إذا وُجد في التنظيم
+  const filteredOrganizers = rawOrganizersList.filter(
+    (org) => !isInListFlexible(org, leadershipList)
+  );
+
+  // المشرفون المسموح لهم فقط (أنت وكوردو)
+  const filteredSupervisors = rawSupervisionList.filter((sup) =>
+    ALLOWED_SUPERVISORS.some((allowed) => isSamePersonFlexible(sup, allowed))
+  );
 
   return {
     eventsList,
@@ -181,8 +241,10 @@ function parseReport(content) {
     dateValue,
     declaredParticipantsCount,
     leadershipList,
-    organizersList,
-    supervisionList,
+    rawOrganizersList,
+    organizersList: filteredOrganizers,
+    rawSupervisionList,
+    supervisionList: filteredSupervisors,
     participantsNames,
   };
 }
@@ -211,10 +273,6 @@ function validateReport(parsed) {
     errors.push('خانة `قيادة:` مفقودة أو فارغة.');
   }
 
-  if (parsed.organizersList.length === 0) {
-    errors.push('خانة `تنظيم` مفقودة أو فارغة.');
-  }
-
   if (parsed.participantsNames.length === 0) {
     errors.push('قسم `اسماء المشاركين` فارغ أو غير موجود.');
   }
@@ -229,34 +287,45 @@ function validateReport(parsed) {
     );
   }
 
-  const normalizedParticipants = new Set(
-    parsed.participantsNames.map(normalizeKey)
-  );
+  // 1. إذا وُجد شخص من المنظمين المعتمدين ضمن المشاركين (وليس هو قائد الفعالية)، يجب أن يُكتب في التنظيم
+  for (const participant of parsed.participantsNames) {
+    if (isInListFlexible(participant, parsed.leadershipList)) continue;
 
-  for (const sup of parsed.supervisionList) {
-    if (!normalizedParticipants.has(normalizeKey(sup))) {
+    const isAllowedOrg = ALLOWED_ORGANIZERS.some((allowedOrg) =>
+      isSamePersonFlexible(participant, allowedOrg)
+    );
+
+    if (isAllowedOrg && !isInListFlexible(participant, parsed.organizersList)) {
       errors.push(
-        `الشخص المذكور في الإشراف (${sup}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
+        `الاسم (${participant}) من المنظمين المعتمدين وموجود في المشاركين، فيجب إضافته في خانة \`تنظيم\`.`
       );
     }
   }
 
+  // 2. أي شخص مكتوب في التنظيم يجب أن يكون موجوداً أيضاً ضمن المشاركين
   for (const org of parsed.organizersList) {
-    if (!normalizedParticipants.has(normalizeKey(org))) {
+    if (!isInListFlexible(org, parsed.participantsNames)) {
       errors.push(
         `المنظم (${org}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
       );
     }
   }
 
-  for (const sup of parsed.supervisionList) {
-    const normalizedSup = normalizeKey(sup);
-    const isAllowedSupervisor = LEADERS_AND_DEPUTIES.some((roleName) =>
-      normalizedSup.includes(normalizeKey(roleName))
+  // 3. أي شخص مكتوب في الإشراف يجب أن يكون موجوداً أيضاً ضمن المشاركين (وأن يكون من المشرفين المعتمدين)
+  for (const sup of parsed.rawSupervisionList) {
+    const isAllowedSup = ALLOWED_SUPERVISORS.some((allowed) =>
+      isSamePersonFlexible(sup, allowed)
     );
-    if (!isAllowedSupervisor) {
+    if (!isAllowedSup) {
       errors.push(
-        `خانة \`اشراف\` مخصصة للقائد أو النائب فقط؛ الاسم (${sup}) غير مطابق للقائد أو النائب.`
+        `خانة \`اشراف\` مخصصة للمشرفين المعتمدين فقط؛ الاسم (${sup}) غير مسموح.`
+      );
+      continue;
+    }
+
+    if (!isInListFlexible(sup, parsed.participantsNames)) {
+      errors.push(
+        `المشرف (${sup}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
       );
     }
   }
@@ -268,11 +337,15 @@ function validateReport(parsed) {
 }
 
 function addStat(bucket, displayName, count) {
-  const key = normalizeKey(displayName);
-  if (!bucket[key]) {
-    bucket[key] = { name: displayName, count: 0 };
+  const existingKey = Object.keys(bucket).find((k) =>
+    isSamePersonFlexible(bucket[k].name || k, displayName)
+  );
+  if (existingKey) {
+    bucket[existingKey].count += count;
+    return;
   }
-  bucket[key].count += count;
+  const key = normalizeKey(displayName);
+  bucket[key] = { name: displayName, count };
 }
 
 client.once(Events.ClientReady, (c) => {
@@ -290,6 +363,7 @@ client.on(Events.MessageCreate, async (message) => {
 
   const trimmed = message.content.trim();
 
+  // أمر عرض الإحصائيات: !احصائيات
   if (normalizeArabicAndText(trimmed) === '!احصائيات') {
     const stats = loadStats();
 
@@ -309,6 +383,7 @@ client.on(Events.MessageCreate, async (message) => {
     );
   }
 
+  // أمر تصفير الإحصائيات: !تصفير
   if (normalizeArabicAndText(trimmed) === '!تصفير') {
     saveStats({ leadership: {}, organization: {}, supervision: {} });
     return message.reply(
@@ -355,8 +430,10 @@ client.on(Events.MessageCreate, async (message) => {
   await message.reply(
     `✅ **تم اعتماد التقرير واحتساب (${parsed.eventsCount}) فعاليات:**\n` +
       `• الفعاليات: ${parsed.eventsList.join(' + ')}\n` +
-      `• 👑 القيادة (${parsed.leadershipList.join('، ')}): **+${parsed.eventsCount}**\n` +
-      `• 🎉 التنظيم (${parsed.organizersList.join('، ')}): **+${parsed.eventsCount}**` +
+      `• 👑 القيادة (${parsed.leadershipList.join('، ')}): **+${parsed.eventsCount}**` +
+      (parsed.organizersList.length > 0
+        ? `\n• 🎉 التنظيم (${parsed.organizersList.join('، ')}): **+${parsed.eventsCount}**`
+        : '') +
       (parsed.supervisionList.length > 0
         ? `\n• 🪖 الإشراف (${parsed.supervisionList.join('، ')}): **+${parsed.eventsCount}**`
         : '')
