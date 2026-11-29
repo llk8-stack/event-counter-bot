@@ -6,7 +6,7 @@ const TOKEN = process.env.DISCORD_TOKEN || 'ضع_توكن_البوت_هنا';
 const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const DATA_FILE = './stats.json';
 
-// أسماء/ألقاب القائد والنائب المسموح لهم في خانة الإشراف (بحروف صغيرة للمقارنة)
+// أسماء/ألقاب القائد والنائب المسموح لهم في خانة الإشراف
 const LEADERS_AND_DEPUTIES = [
   'kurdo ali',
   'kurdo',
@@ -42,8 +42,23 @@ function saveStats(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
-function cleanText(str) {
-  return str
+// توحيد الحروف العربية (همزات، تاء مربوطة/هاء، ألف مقصورة) والمسافات
+function normalizeArabicAndText(str) {
+  return String(str || '')
+    .replace(/<@!?(\d+)>/g, '$1')
+    .toLowerCase()
+    .replace(/[أإآا]/g, 'ا')
+    .replace(/[ةه]/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[^\p{L}\p{N}\s+@./-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanDisplayName(str) {
+  return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
     .replace(/[^\p{L}\p{N}\s+@./-]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -51,23 +66,34 @@ function cleanText(str) {
 }
 
 function normalizeKey(name) {
-  return cleanText(name).toLowerCase();
+  return normalizeArabicAndText(name);
 }
 
+// تقسيم الأشخاص بدون تقطيع الأسماء الثنائية بالمسافة العادية
 function splitPeople(rawValue) {
   if (!rawValue) return [];
-  return rawValue
-    .split(/[,،+|&/ و\n]+/u)
-    .map((p) => cleanText(p))
+  return String(rawValue)
+    .split(/[,،+|&/\n]+/u)
+    .map((p) => cleanDisplayName(p))
     .filter(
       (p) =>
         p.length > 0 &&
-        !['لا يوجد', 'بدون', '-', 'none'].includes(p.toLowerCase())
+        !['لا يوجد', 'بدون', '-', 'none'].includes(normalizeKey(p))
     );
 }
 
+function isEventNameLine(line) {
+  const n = normalizeArabicAndText(line);
+  return n.includes('اسم فعاليه') || n.includes('اسم فعاليه') || n.startsWith('فعاليه');
+}
+
+function isParticipantsHeader(line) {
+  const n = normalizeArabicAndText(line);
+  return n.includes('اسماء المشاركين') || n.includes('اسم المشاركين');
+}
+
 function parseReport(content) {
-  const lines = content
+  const lines = String(content || '')
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
@@ -82,13 +108,9 @@ function parseReport(content) {
   let readingParticipantsSection = false;
 
   for (const line of lines) {
-    const lowerLine = line.toLowerCase();
+    const nLine = normalizeArabicAndText(line);
 
-    if (
-      line.includes('اسماء المشاركين') ||
-      line.includes('أسماء المشاركين') ||
-      lowerLine.includes('اسماء المشاركين')
-    ) {
+    if (isParticipantsHeader(line)) {
       readingParticipantsSection = true;
       const afterColon = line.split(':').slice(1).join(':').trim();
       if (afterColon) {
@@ -99,43 +121,45 @@ function parseReport(content) {
 
     if (readingParticipantsSection) {
       if (
-        line.includes('اسم فعالية') ||
-        line.includes('تاريخ') ||
-        line.includes('عدد مشاركين') ||
-        line.includes('قيادة') ||
-        line.includes('تنظيم') ||
-        line.includes('اشراف') ||
-        line.includes('إشراف') ||
+        isEventNameLine(line) ||
+        nLine.includes('تاريخ') ||
+        nLine.includes('عدد مشاركين') ||
+        nLine.includes('قياده') ||
+        nLine.includes('تنظيم') ||
+        nLine.includes('اشراف') ||
         line.startsWith('@')
       ) {
         readingParticipantsSection = false;
       } else {
-        const cleaned = cleanText(line);
+        const cleaned = cleanDisplayName(line);
         if (cleaned) participantsNames.push(cleaned);
         continue;
       }
     }
 
-    if (line.includes('اسم فعالية') || line.includes('اسم الفعالية')) {
-      const rawEvents = line.split(':').slice(1).join(':').trim();
+    if (isEventNameLine(line)) {
+      const rawEvents = line.includes(':')
+        ? line.split(':').slice(1).join(':').trim()
+        : nLine.replace(/^اسم\s*فعاليه\s*|^فعاليه\s*/, '').trim();
+
       eventsList = rawEvents
         .split('+')
-        .map((e) => e.trim())
+        .map((e) => cleanDisplayName(e))
         .filter((e) => e.length > 0);
-    } else if (line.includes('تاريخ')) {
+    } else if (nLine.includes('تاريخ')) {
       dateValue = line.split(':').slice(1).join(':').trim() || null;
-    } else if (line.includes('عدد مشاركين') || line.includes('عدد المشاركين')) {
+    } else if (nLine.includes('عدد مشاركين')) {
       const numMatch = line.match(/\d+/);
       if (numMatch) {
         declaredParticipantsCount = parseInt(numMatch[0], 10);
       }
-    } else if (line.includes('قيادة')) {
+    } else if (nLine.includes('قياده')) {
       const rawLeader = line.split(':').slice(1).join(':').trim();
       leadershipList = splitPeople(rawLeader);
-    } else if (line.includes('تنظيم')) {
+    } else if (nLine.includes('تنظيم')) {
       const rawOrg = line.split(':').slice(1).join(':').trim();
       organizersList = splitPeople(rawOrg);
-    } else if (line.includes('اشراف') || line.includes('إشراف')) {
+    } else if (nLine.includes('اشراف')) {
       const rawSup = line.split(':').slice(1).join(':').trim();
       supervisionList = splitPeople(rawSup);
     }
@@ -158,7 +182,7 @@ function validateReport(parsed) {
 
   if (parsed.eventsCount === 0) {
     errors.push(
-      'لم يتم العثور على أسماء فعاليات صحيحة في خانة `اسم فعالية:` (تأكد من كتابة الأسماء وفصلها بـ `+` إن كانت متعددة).'
+      'لم يتم العثور على أسماء فعاليات صحيحة في خانة `اسم فعالية:` (افصل الفعاليات بـ `+` إن كانت متعددة).'
     );
   }
 
@@ -219,8 +243,9 @@ function validateReport(parsed) {
 
   // الإشراف مقتصر على القائد أو النائب
   for (const sup of parsed.supervisionList) {
+    const normalizedSup = normalizeKey(sup);
     const isAllowedSupervisor = LEADERS_AND_DEPUTIES.some((roleName) =>
-      normalizeKey(sup).includes(roleName)
+      normalizedSup.includes(normalizeKey(roleName))
     );
     if (!isAllowedSupervisor) {
       errors.push(
@@ -233,6 +258,14 @@ function validateReport(parsed) {
     isValid: errors.length === 0,
     errors,
   };
+}
+
+function addStat(bucket, displayName, count) {
+  const key = normalizeKey(displayName);
+  if (!bucket[key]) {
+    bucket[key] = { name: displayName, count: 0 };
+  }
+  bucket[key].count += count;
 }
 
 client.once(Events.ClientReady, (c) => {
@@ -248,15 +281,17 @@ client.on(Events.MessageCreate, async (message) => {
 
   if (!isTargetForum) return;
 
+  const trimmed = message.content.trim();
+
   // أمر عرض الإحصائيات: !احصائيات
-  if (message.content.trim() === '!احصائيات') {
+  if (normalizeArabicAndText(trimmed) === '!احصائيات') {
     const stats = loadStats();
 
-    const formatSection = (obj) => {
-      const entries = Object.entries(obj).sort((a, b) => b[1] - a[1]);
+    const formatSection = (bucket) => {
+      const entries = Object.values(bucket).sort((a, b) => b.count - a.count);
       if (entries.length === 0) return 'لا يوجد بيانات بعد.';
       return entries
-        .map(([name, count], i) => `${i + 1}. **${name}** : ${count}`)
+        .map((item, i) => `${i + 1}. **${item.name}** : ${item.count}`)
         .join('\n');
     };
 
@@ -269,17 +304,18 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // أمر تصفير الإحصائيات: !تصفير
-  if (message.content.trim() === '!تصفير') {
+  if (normalizeArabicAndText(trimmed) === '!تصفير') {
     saveStats({ leadership: {}, organization: {}, supervision: {} });
     return message.reply(
       '🗑️ تم تصفير جميع إحصائيات القيادة والتنظيم والإشراف بنجاح.'
     );
   }
 
+  const nContent = normalizeArabicAndText(message.content);
   const looksLikeReport =
-    message.content.includes('اسم فعالية') ||
-    message.content.includes('عدد مشاركين') ||
-    message.content.includes('اسماء المشاركين');
+    isEventNameLine(message.content) ||
+    nContent.includes('عدد مشاركين') ||
+    isParticipantsHeader(message.content);
 
   if (!looksLikeReport) return;
 
@@ -297,18 +333,15 @@ client.on(Events.MessageCreate, async (message) => {
   const stats = loadStats();
 
   for (const leader of parsed.leadershipList) {
-    stats.leadership[leader] =
-      (stats.leadership[leader] || 0) + parsed.eventsCount;
+    addStat(stats.leadership, leader, parsed.eventsCount);
   }
 
   for (const organizer of parsed.organizersList) {
-    stats.organization[organizer] =
-      (stats.organization[organizer] || 0) + parsed.eventsCount;
+    addStat(stats.organization, organizer, parsed.eventsCount);
   }
 
   for (const supervisor of parsed.supervisionList) {
-    stats.supervision[supervisor] =
-      (stats.supervision[supervisor] || 0) + parsed.eventsCount;
+    addStat(stats.supervision, supervisor, parsed.eventsCount);
   }
 
   saveStats(stats);
