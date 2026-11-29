@@ -8,7 +8,7 @@ const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
-// معرفات/أسماء كوردو وأنت (عبوود)
+// أسماء كوردو وأنت (عبوود) — المشرفون فقط
 const KURDO_NAMES = ['kurdo ali', 'kurdo', 'كوردو علي', 'كوردو'];
 const ABOOD_NAMES = ['dr abood', 'abood', 'عبوود', 'عبود', 'دكتور عبود'];
 
@@ -18,6 +18,36 @@ const ALLOWED_ORGANIZERS = [
   'ali aim',
   'queen haifa',
   'wolf ekab',
+];
+
+// قائمة الألعاب المعتمدة في الفعاليات
+const KNOWN_EVENTS = [
+  { label: 'الصياد', aliases: ['الصياد', 'صياد'] },
+  { label: 'جرب حظك', aliases: ['جرب حظك', 'حظك'] },
+  { label: 'الأرقام', aliases: ['الارقام', 'ارقام'] },
+  { label: 'الحظ', aliases: ['الحظ', 'حظ'] },
+  { label: 'الكرسي', aliases: ['الكرسي', 'كرسي'] },
+  { label: 'شد الحبل', aliases: ['شد الحبل', 'شد حبل'] },
+  { label: 'الطلقة المحظورة', aliases: ['الطلقه المحظوره', 'طلقه محظوره', 'الطلقة المحظورة'] },
+  { label: 'دعس اللاعبين', aliases: ['دعس اللاعبين', 'دعس'] },
+  { label: 'نظرة أولى', aliases: ['نظره اولي', 'نظره اولى', 'نظرة اولى', 'نظرة أولى'] },
+  { label: 'تيزر 1v1', aliases: ['تيزر 1v1', 'تيزر1v1', 'تيزر 1&1', 'تيزر1&1', 'تيزر 1 و 1', '1v1'] },
+  { label: 'تيزر جماعي', aliases: ['تيزر جماعي', 'جماعي'] },
+  { label: 'سؤال وجواب', aliases: ['سؤال وجواب', 'سؤال و جواب', 'اسئله واجوبه', 'اسئلة واجوبة', 'اسئله و اجوبه', 'اسئلة و أجوبة'] },
+  { label: 'دق الباب', aliases: ['دق الباب', 'دق باب'] },
+  { label: 'حجرة ورقة', aliases: ['حجره ورقه', 'حجره ورقه مقص', 'حجرة ورقة مقص', 'حجر ورق مقص'] },
+  { label: 'الجاسوس', aliases: ['الجاسوس', 'جاسوس'] },
+  { label: 'التوازن', aliases: ['التوازن', 'توازن'] },
+  { label: 'ردة الفعل السريع', aliases: ['رده الفعل السريع', 'رده الفعل السريعه', 'ردة الفعل السريعة', 'ردة فعل'] },
+  { label: 'غرفة التعذيب', aliases: ['غرفه التعذيب', 'غرفة التعذيب', 'تعذيب'] },
+  { label: 'ممر الموت', aliases: ['ممر الموت', 'ممر موت'] },
+  { label: 'الرهينة', aliases: ['الرهينه', 'الرهينة', 'رهينه', 'رهينة'] },
+  { label: 'بدل مكانك', aliases: ['بدل مكانك', 'بدل مكان'] },
+  { label: 'أسئلة عامة', aliases: ['اسئله عامه', 'أسئلة عامة', 'اسئله عامه'] },
+  { label: 'تصادم سيارات', aliases: ['تصادم سيارات', 'تصادم'] },
+  { label: 'تيزر 3v3', aliases: ['تيزر 3v3', 'تيزر3v3', 'تيزر 3 و 3', '3v3'] },
+  { label: 'تيزر 2v2', aliases: ['تيزر 2v2', 'تيزر2v2', 'تيزر 2 و 2', '2v2'] },
+  { label: 'تدريب', aliases: ['تدريب', 'التدريب'] },
 ];
 // ========================================================
 
@@ -68,7 +98,7 @@ function normalizeArabicAndText(str) {
     .replace(/ى/g, 'ي')
     .replace(/ؤ/g, 'و')
     .replace(/ئ/g, 'ي')
-    .replace(/[^\p{L}\p{N}\s+@./-]/gu, ' ')
+    .replace(/[^\p{L}\p{N}\s+@./&-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -77,7 +107,7 @@ function cleanDisplayName(str) {
   return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
     .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
-    .replace(/[^\p{L}\p{N}\s+@./-]/gu, ' ')
+    .replace(/[^\p{L}\p{N}\s+@./&-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -86,7 +116,59 @@ function normalizeKey(name) {
   return normalizeArabicAndText(name);
 }
 
-function isSamePersonFlexible(a, b) {
+// استخراج الفعاليات بمرونة سواء فُصلت بـ (+) أو (-) أو (و) أو فواصل أو بأسماء الألعاب المعتمدة
+function extractEventsList(rawEventsText) {
+  const cleanedRaw = String(rawEventsText || '').trim();
+  if (!cleanedRaw) return [];
+
+  // 1. محاولة مطابقة الألعاب المعتمدة بالترتيب داخل النص
+  const normalizedFull = normalizeArabicAndText(
+    cleanedRaw
+      .replace(/\s+و\s+/g, ' + ')
+      .replace(/[،,;'’]+/g, ' + ')
+      .replace(/\s+[-–—]+\s+/g, ' + ')
+      .replace(/(^|\s)[-–—]+(?=\s|$)/g, ' + ')
+  );
+
+  const foundKnown = [];
+  for (const ev of KNOWN_EVENTS) {
+    const matched = ev.aliases.some((alias) => {
+      const nAlias = normalizeArabicAndText(alias);
+      if (!nAlias) return false;
+      const escaped = nAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
+      return regex.test(normalizedFull);
+    });
+    if (matched && !foundKnown.includes(ev.label)) {
+      foundKnown.push(ev.label);
+    }
+  }
+
+  // إذا تم التعرف على فعاليتين أو أكثر من القائمة المعتمدة نستخدمها مباشرة
+  if (foundKnown.length >= 2) {
+    return foundKnown;
+  }
+
+  // 2. تقسيم يدوي مرن حسب الفواصل الشائعة (+ ، ، ، ' و - المفصولة بمسافات)
+  const splitParts = cleanedRaw
+    .split(/\s*\+\s*|\s*[،,;؛'’]+\s*|\s+و\s+|\s+[-–—]+\s+/u)
+    .map((part) => cleanDisplayName(part))
+    .filter((part) => part.length > 0);
+
+  if (splitParts.length > 1) {
+    return splitParts;
+  }
+
+  // 3. في حال كانت فعالية واحدة فقط
+  if (foundKnown.length === 1) {
+    return [foundKnown[0]];
+  }
+
+  const singleCleaned = cleanDisplayName(cleanedRaw);
+  return singleCleaned ? [singleCleaned] : [];
+}
+
+function isSamePersonExactOrTokens(a, b) {
   const ka = normalizeKey(a);
   const kb = normalizeKey(b);
   if (!ka || !kb) return false;
@@ -94,27 +176,27 @@ function isSamePersonFlexible(a, b) {
 
   const tokensA = ka.split(' ').filter(Boolean);
   const tokensB = kb.split(' ').filter(Boolean);
-  if (tokensA.length === 0 || tokensB.length === 0) return false;
 
-  const matchToken = (t1, t2) => {
-    if (t1 === t2) return true;
-    if (t1.length >= 3 && t2.length >= 3 && (t1.includes(t2) || t2.includes(t1))) {
-      return true;
-    }
-    return false;
-  };
+  if (tokensA.length === tokensB.length) {
+    return tokensA.every((t, idx) => t === tokensB[idx]);
+  }
 
-  const allAInB = tokensA.every((ta) => tokensB.some((tb) => matchToken(ta, tb)));
-  const allBInA = tokensB.every((tb) => tokensA.some((ta) => matchToken(ta, tb)));
-  return allAInB || allBInA;
+  if (tokensA.length === 1) {
+    return tokensB.includes(tokensA[0]);
+  }
+  if (tokensB.length === 1) {
+    return tokensA.includes(tokensB[0]);
+  }
+
+  return false;
 }
 
-function isInListFlexible(person, list) {
-  return list.some((item) => isSamePersonFlexible(person, item));
+function isInList(person, list) {
+  return list.some((item) => isSamePersonExactOrTokens(person, item));
 }
 
 function matchesAnyName(person, nameList) {
-  return nameList.some((n) => isSamePersonFlexible(person, n));
+  return nameList.some((n) => isSamePersonExactOrTokens(person, n));
 }
 
 function splitPeople(rawValue) {
@@ -163,6 +245,8 @@ function parseReport(content) {
   let rawOrganizersList = [];
   let rawSupervisionList = [];
   let participantsNames = [];
+  let hasOrganizationLine = false;
+  let hasSupervisionLine = false;
   let readingParticipantsSection = false;
 
   for (const line of lines) {
@@ -200,10 +284,7 @@ function parseReport(content) {
         ? line.split(':').slice(1).join(':').trim()
         : nLine.replace(/^اسم\s*فعاليه\s*|^فعاليه\s*/, '').trim();
 
-      eventsList = rawEvents
-        .split('+')
-        .map((e) => cleanDisplayName(e))
-        .filter((e) => e.length > 0);
+      eventsList = extractEventsList(rawEvents);
     } else if (nLine.includes('تاريخ')) {
       dateValue = line.split(':').slice(1).join(':').trim() || null;
     } else if (nLine.includes('عدد مشاركين')) {
@@ -215,15 +296,16 @@ function parseReport(content) {
       const rawLeader = line.split(':').slice(1).join(':').trim();
       leadershipList = splitPeople(rawLeader);
     } else if (nLine.includes('تنظيم')) {
+      hasOrganizationLine = true;
       const rawOrg = line.split(':').slice(1).join(':').trim();
       rawOrganizersList = splitPeople(rawOrg);
     } else if (nLine.includes('اشراف')) {
+      hasSupervisionLine = true;
       const rawSup = line.split(':').slice(1).join(':').trim();
       rawSupervisionList = splitPeople(rawSup);
     }
   }
 
-  // تحديد وجود كوردو وعبوود ضمن المشاركين
   const kurdoInParticipants = participantsNames.find((p) =>
     matchesAnyName(p, KURDO_NAMES)
   );
@@ -232,42 +314,40 @@ function parseReport(content) {
   );
 
   const kurdoIsLeader =
-    kurdoInParticipants && isInListFlexible(kurdoInParticipants, leadershipList);
+    kurdoInParticipants && isInList(kurdoInParticipants, leadershipList);
   const aboodIsLeader =
-    aboodInParticipants && isInListFlexible(aboodInParticipants, leadershipList);
+    aboodInParticipants && isInList(aboodInParticipants, leadershipList);
 
   const supervisionList = [];
-  const extraOrganizersFromSup = [];
+  const extraOrganizersFromAbood = [];
 
-  // إذا موجودين الاثنين بنفس الفعالية ضمن المشاركين: كوردو إشراف وأنت تنظيم
   if (kurdoInParticipants && aboodInParticipants) {
     if (!kurdoIsLeader) {
       supervisionList.push(kurdoInParticipants);
     }
     if (!aboodIsLeader) {
-      extraOrganizersFromSup.push(aboodInParticipants);
+      extraOrganizersFromAbood.push(aboodInParticipants);
     }
   } else {
-    // إذا كوردو بس موجود في المشاركين: يكون إشراف
     if (kurdoInParticipants && !kurdoIsLeader) {
       supervisionList.push(kurdoInParticipants);
     }
-    // إذا أنت بس موجود في المشاركين: تكون إشراف
     if (aboodInParticipants && !aboodIsLeader) {
       supervisionList.push(aboodInParticipants);
     }
   }
 
-  // المنظمون من الأسماء المعتمدة والموجودين ضمن المشاركين (وليسوا قادة)
   const baseOrganizers = rawOrganizersList.filter((org) => {
-    if (isInListFlexible(org, leadershipList)) return false;
-    if (isInListFlexible(org, supervisionList)) return false;
-    return ALLOWED_ORGANIZERS.some((allowed) => isSamePersonFlexible(org, allowed));
+    if (isInList(org, leadershipList)) return false;
+    if (isInList(org, supervisionList)) return false;
+    return ALLOWED_ORGANIZERS.some((allowed) =>
+      isSamePersonExactOrTokens(org, allowed)
+    );
   });
 
   const organizersList = [...baseOrganizers];
-  for (const extraOrg of extraOrganizersFromSup) {
-    if (!isInListFlexible(extraOrg, organizersList)) {
+  for (const extraOrg of extraOrganizersFromAbood) {
+    if (!isInList(extraOrg, organizersList)) {
       organizersList.push(extraOrg);
     }
   }
@@ -283,6 +363,12 @@ function parseReport(content) {
     rawSupervisionList,
     supervisionList,
     participantsNames,
+    hasOrganizationLine,
+    hasSupervisionLine,
+    kurdoInParticipants,
+    aboodInParticipants,
+    kurdoIsLeader,
+    aboodIsLeader,
   };
 }
 
@@ -291,7 +377,7 @@ function validateReport(parsed) {
 
   if (parsed.eventsCount === 0) {
     errors.push(
-      'لم يتم العثور على أسماء فعاليات صحيحة في خانة `اسم فعالية:` (افصل الفعاليات بـ `+` إن كانت متعددة).'
+      'لم يتم العثور على أسماء فعاليات صحيحة في خانة `اسم فعالية:`.'
     );
   }
 
@@ -324,36 +410,69 @@ function validateReport(parsed) {
     );
   }
 
-  // 1. إذا وُجد شخص من المنظمين المعتمدين ضمن المشاركين (وليس قائد الفعالية)، يجب أن يكون في التنظيم
+  if (parsed.kurdoInParticipants && !parsed.kurdoIsLeader) {
+    const kurdoListedInSup = isInList(
+      parsed.kurdoInParticipants,
+      parsed.rawSupervisionList
+    );
+    if (!kurdoListedInSup) {
+      errors.push(
+        `كوردو (${parsed.kurdoInParticipants}) موجود بالمشاركة وغير مكتوب في خانة \`اشراف\`.`
+      );
+    }
+  }
+
+  if (parsed.aboodInParticipants && !parsed.aboodIsLeader) {
+    const aboodListedInSup = isInList(
+      parsed.aboodInParticipants,
+      parsed.rawSupervisionList
+    );
+    const aboodListedInOrg = isInList(
+      parsed.aboodInParticipants,
+      parsed.rawOrganizersList
+    );
+    if (!aboodListedInSup && !aboodListedInOrg) {
+      errors.push(
+        `عبوود (${parsed.aboodInParticipants}) موجود بالمشاركة وغير مكتوب في خانة \`اشراف\`.`
+      );
+    }
+  }
+
+  for (const sup of parsed.rawSupervisionList) {
+    const isKurdo = matchesAnyName(sup, KURDO_NAMES);
+    const isAbood = matchesAnyName(sup, ABOOD_NAMES);
+    if (!isKurdo && !isAbood) {
+      errors.push(
+        `خانة \`اشراف\` مخصصة لكوردو أو عبوود فقط، ولا يُسمح بوضع (${sup}) في الإشراف.`
+      );
+      continue;
+    }
+    if (!isInList(sup, parsed.participantsNames)) {
+      errors.push(
+        `المشرف (${sup}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
+      );
+    }
+  }
+
   for (const participant of parsed.participantsNames) {
-    if (isInListFlexible(participant, parsed.leadershipList)) continue;
-    if (isInListFlexible(participant, parsed.supervisionList)) continue;
+    if (isInList(participant, parsed.leadershipList)) continue;
+    if (isInList(participant, parsed.supervisionList)) continue;
 
     const isAllowedOrg = ALLOWED_ORGANIZERS.some((allowedOrg) =>
-      isSamePersonFlexible(participant, allowedOrg)
+      isSamePersonExactOrTokens(participant, allowedOrg)
     );
 
-    if (isAllowedOrg && !isInListFlexible(participant, parsed.organizersList)) {
+    if (isAllowedOrg && !isInList(participant, parsed.organizersList)) {
       errors.push(
         `الاسم (${participant}) من المنظمين المعتمدين وموجود في المشاركين، فيجب إضافته في خانة \`تنظيم\`.`
       );
     }
   }
 
-  // 2. أي شخص مكتوب في التنظيم يجب أن يكون موجوداً ضمن المشاركين
   for (const org of parsed.organizersList) {
-    if (!isInListFlexible(org, parsed.participantsNames)) {
+    if (!isInList(org, parsed.participantsNames)) {
       errors.push(
         `المنظم (${org}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
-      );
-    }
-  }
-
-  // 3. أي شخص في الإشراف يجب أن يكون موجوداً ضمن المشاركين
-  for (const sup of parsed.supervisionList) {
-    if (!isInListFlexible(sup, parsed.participantsNames)) {
-      errors.push(
-        `المشرف (${sup}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
       );
     }
   }
@@ -366,7 +485,7 @@ function validateReport(parsed) {
 
 function addStat(bucket, displayName, count) {
   const existingKey = Object.keys(bucket).find((k) =>
-    isSamePersonFlexible(bucket[k].name || k, displayName)
+    isSamePersonExactOrTokens(bucket[k].name || k, displayName)
   );
   if (existingKey) {
     bucket[existingKey].count += count;
@@ -394,8 +513,12 @@ client.on(Events.MessageCreate, async (message) => {
   const trimmed = message.content.trim();
   const normalizedCmd = normalizeArabicAndText(trimmed);
 
-  // أمر عرض الإحصائيات: !احصائيات أو !إحصائيات
-  if (normalizedCmd === '!احصائيات' || normalizedCmd === '!احصاءات') {
+  if (
+    normalizedCmd === '!احصائيات' ||
+    normalizedCmd === '!احصاءات' ||
+    normalizedCmd === 'احصائيات' ||
+    normalizedCmd === 'احصاءات'
+  ) {
     const stats = loadStats();
 
     const formatSection = (bucket) => {
@@ -414,8 +537,7 @@ client.on(Events.MessageCreate, async (message) => {
     );
   }
 
-  // أمر تصفير الإحصائيات: !تصفير
-  if (normalizedCmd === '!تصفير') {
+  if (normalizedCmd === '!تصفير' || normalizedCmd === 'تصفير') {
     saveStats({ leadership: {}, organization: {}, supervision: {} });
     return message.reply(
       '🗑️ تم تصفير جميع إحصائيات القيادة والتنظيم والإشراف بنجاح.'
