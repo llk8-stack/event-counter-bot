@@ -19,36 +19,6 @@ const ALLOWED_ORGANIZERS = [
   'queen haifa',
   'wolf ekab',
 ];
-
-// قائمة الألعاب المعتمدة في الفعاليات
-const KNOWN_EVENTS = [
-  { label: 'الصياد', aliases: ['الصياد', 'صياد'] },
-  { label: 'جرب حظك', aliases: ['جرب حظك', 'حظك'] },
-  { label: 'الأرقام', aliases: ['الارقام', 'ارقام'] },
-  { label: 'الحظ', aliases: ['الحظ', 'حظ'] },
-  { label: 'الكرسي', aliases: ['الكرسي', 'كرسي'] },
-  { label: 'شد الحبل', aliases: ['شد الحبل', 'شد حبل'] },
-  { label: 'الطلقة المحظورة', aliases: ['الطلقه المحظوره', 'طلقه محظوره', 'الطلقة المحظورة'] },
-  { label: 'دعس اللاعبين', aliases: ['دعس اللاعبين', 'دعس'] },
-  { label: 'نظرة أولى', aliases: ['نظره اولي', 'نظره اولى', 'نظرة اولى', 'نظرة أولى'] },
-  { label: 'تيزر 1v1', aliases: ['تيزر 1v1', 'تيزر1v1', 'تيزر 1&1', 'تيزر1&1', 'تيزر 1 و 1', '1v1'] },
-  { label: 'تيزر جماعي', aliases: ['تيزر جماعي', 'جماعي'] },
-  { label: 'سؤال وجواب', aliases: ['سؤال وجواب', 'سؤال و جواب', 'اسئله واجوبه', 'اسئلة واجوبة', 'اسئله و اجوبه', 'اسئلة و أجوبة'] },
-  { label: 'دق الباب', aliases: ['دق الباب', 'دق باب'] },
-  { label: 'حجرة ورقة', aliases: ['حجره ورقه', 'حجره ورقه مقص', 'حجرة ورقة مقص', 'حجر ورق مقص'] },
-  { label: 'الجاسوس', aliases: ['الجاسوس', 'جاسوس'] },
-  { label: 'التوازن', aliases: ['التوازن', 'توازن'] },
-  { label: 'ردة الفعل السريع', aliases: ['رده الفعل السريع', 'رده الفعل السريعه', 'ردة الفعل السريعة', 'ردة فعل'] },
-  { label: 'غرفة التعذيب', aliases: ['غرفه التعذيب', 'غرفة التعذيب', 'تعذيب'] },
-  { label: 'ممر الموت', aliases: ['ممر الموت', 'ممر موت'] },
-  { label: 'الرهينة', aliases: ['الرهينه', 'الرهينة', 'رهينه', 'رهينة'] },
-  { label: 'بدل مكانك', aliases: ['بدل مكانك', 'بدل مكان'] },
-  { label: 'أسئلة عامة', aliases: ['اسئله عامه', 'أسئلة عامة', 'اسئله عامه'] },
-  { label: 'تصادم سيارات', aliases: ['تصادم سيارات', 'تصادم'] },
-  { label: 'تيزر 3v3', aliases: ['تيزر 3v3', 'تيزر3v3', 'تيزر 3 و 3', '3v3'] },
-  { label: 'تيزر 2v2', aliases: ['تيزر 2v2', 'تيزر2v2', 'تيزر 2 و 2', '2v2'] },
-  { label: 'تدريب', aliases: ['تدريب', 'التدريب'] },
-];
 // ========================================================
 
 // خادم HTTP بسيط ليتوافق مع Web Service في Render
@@ -116,56 +86,17 @@ function normalizeKey(name) {
   return normalizeArabicAndText(name);
 }
 
-// استخراج الفعاليات بمرونة سواء فُصلت بـ (+) أو (-) أو (و) أو فواصل أو بأسماء الألعاب المعتمدة
+// استخراج الفعاليات وحساب عددها بدقة سواء فُصلت بـ (+) أو (-) أو (و) أو فواصل
 function extractEventsList(rawEventsText) {
   const cleanedRaw = String(rawEventsText || '').trim();
   if (!cleanedRaw) return [];
 
-  // 1. محاولة مطابقة الألعاب المعتمدة بالترتيب داخل النص
-  const normalizedFull = normalizeArabicAndText(
-    cleanedRaw
-      .replace(/\s+و\s+/g, ' + ')
-      .replace(/[،,;'’]+/g, ' + ')
-      .replace(/\s+[-–—]+\s+/g, ' + ')
-      .replace(/(^|\s)[-–—]+(?=\s|$)/g, ' + ')
-  );
-
-  const foundKnown = [];
-  for (const ev of KNOWN_EVENTS) {
-    const matched = ev.aliases.some((alias) => {
-      const nAlias = normalizeArabicAndText(alias);
-      if (!nAlias) return false;
-      const escaped = nAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
-      return regex.test(normalizedFull);
-    });
-    if (matched && !foundKnown.includes(ev.label)) {
-      foundKnown.push(ev.label);
-    }
-  }
-
-  // إذا تم التعرف على فعاليتين أو أكثر من القائمة المعتمدة نستخدمها مباشرة
-  if (foundKnown.length >= 2) {
-    return foundKnown;
-  }
-
-  // 2. تقسيم يدوي مرن حسب الفواصل الشائعة (+ ، ، ، ' و - المفصولة بمسافات)
-  const splitParts = cleanedRaw
-    .split(/\s*\+\s*|\s*[،,;؛'’]+\s*|\s+و\s+|\s+[-–—]+\s+/u)
+  const parts = cleanedRaw
+    .split(/\s*(?:\+|[-–—]+|[،,;؛'’]+|\s+و\s+)\s*/u)
     .map((part) => cleanDisplayName(part))
     .filter((part) => part.length > 0);
 
-  if (splitParts.length > 1) {
-    return splitParts;
-  }
-
-  // 3. في حال كانت فعالية واحدة فقط
-  if (foundKnown.length === 1) {
-    return [foundKnown[0]];
-  }
-
-  const singleCleaned = cleanDisplayName(cleanedRaw);
-  return singleCleaned ? [singleCleaned] : [];
+  return parts;
 }
 
 function isSamePersonExactOrTokens(a, b) {
@@ -245,8 +176,6 @@ function parseReport(content) {
   let rawOrganizersList = [];
   let rawSupervisionList = [];
   let participantsNames = [];
-  let hasOrganizationLine = false;
-  let hasSupervisionLine = false;
   let readingParticipantsSection = false;
 
   for (const line of lines) {
@@ -296,11 +225,9 @@ function parseReport(content) {
       const rawLeader = line.split(':').slice(1).join(':').trim();
       leadershipList = splitPeople(rawLeader);
     } else if (nLine.includes('تنظيم')) {
-      hasOrganizationLine = true;
       const rawOrg = line.split(':').slice(1).join(':').trim();
       rawOrganizersList = splitPeople(rawOrg);
     } else if (nLine.includes('اشراف')) {
-      hasSupervisionLine = true;
       const rawSup = line.split(':').slice(1).join(':').trim();
       rawSupervisionList = splitPeople(rawSup);
     }
@@ -363,8 +290,6 @@ function parseReport(content) {
     rawSupervisionList,
     supervisionList,
     participantsNames,
-    hasOrganizationLine,
-    hasSupervisionLine,
     kurdoInParticipants,
     aboodInParticipants,
     kurdoIsLeader,
@@ -500,97 +425,105 @@ client.once(Events.ClientReady, (c) => {
 });
 
 client.on(Events.MessageCreate, async (message) => {
-  if (message.author.bot) return;
+  try {
+    if (message.author.bot) return;
 
-  const isTargetForum =
-    !FORUM_CHANNEL_ID ||
-    message.channel.id === FORUM_CHANNEL_ID ||
-    message.channel.parentId === FORUM_CHANNEL_ID ||
-    (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
+    const trimmed = message.content.trim();
+    const normalizedCmd = normalizeArabicAndText(trimmed);
 
-  if (!isTargetForum) return;
+    // أمر عرض الإحصائيات: !احصائيات / !إحصائيات / احصائيات
+    if (
+      normalizedCmd === '!احصائيات' ||
+      normalizedCmd === '!احصاءات' ||
+      normalizedCmd === 'احصائيات' ||
+      normalizedCmd === 'احصاءات'
+    ) {
+      const stats = loadStats();
 
-  const trimmed = message.content.trim();
-  const normalizedCmd = normalizeArabicAndText(trimmed);
+      const formatSection = (bucket) => {
+        const entries = Object.values(bucket).sort((a, b) => b.count - a.count);
+        if (entries.length === 0) return 'لا يوجد بيانات بعد.';
+        return entries
+          .map((item, i) => `${i + 1}. **${item.name}** : ${item.count}`)
+          .join('\n');
+      };
 
-  if (
-    normalizedCmd === '!احصائيات' ||
-    normalizedCmd === '!احصاءات' ||
-    normalizedCmd === 'احصائيات' ||
-    normalizedCmd === 'احصاءات'
-  ) {
+      await message.reply(
+        `📊 **إحصائيات الفعاليات**\n\n` +
+          `👑 **القيادة:**\n${formatSection(stats.leadership)}\n\n` +
+          `🎉 **التنظيم:**\n${formatSection(stats.organization)}\n\n` +
+          `🪖 **الإشراف:**\n${formatSection(stats.supervision)}`
+      );
+      return;
+    }
+
+    // أمر تصفير الإحصائيات: !تصفير / تصفير
+    if (normalizedCmd === '!تصفير' || normalizedCmd === 'تصفير') {
+      saveStats({ leadership: {}, organization: {}, supervision: {} });
+      await message.reply(
+        '🗑️ تم تصفير جميع إحصائيات القيادة والتنظيم والإشراف بنجاح.'
+      );
+      return;
+    }
+
+    const isTargetForum =
+      !FORUM_CHANNEL_ID ||
+      message.channel.id === FORUM_CHANNEL_ID ||
+      message.channel.parentId === FORUM_CHANNEL_ID ||
+      (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
+
+    if (!isTargetForum) return;
+
+    const nContent = normalizeArabicAndText(message.content);
+    const looksLikeReport =
+      isEventNameLine(message.content) ||
+      nContent.includes('عدد مشاركين') ||
+      isParticipantsHeader(message.content);
+
+    if (!looksLikeReport) return;
+
+    const parsed = parseReport(message.content);
+    const validation = validateReport(parsed);
+
+    if (!validation.isValid) {
+      await message.reply(
+        `❌ **التقرير غير مكتمل أو مخالف للشروط (لم يتم احتسابه):**\n` +
+          validation.errors.map((err) => `• ${err}`).join('\n')
+      );
+      return;
+    }
+
     const stats = loadStats();
 
-    const formatSection = (bucket) => {
-      const entries = Object.values(bucket).sort((a, b) => b.count - a.count);
-      if (entries.length === 0) return 'لا يوجد بيانات بعد.';
-      return entries
-        .map((item, i) => `${i + 1}. **${item.name}** : ${item.count}`)
-        .join('\n');
-    };
+    for (const leader of parsed.leadershipList) {
+      addStat(stats.leadership, leader, parsed.eventsCount);
+    }
 
-    return message.reply(
-      `📊 **إحصائيات الفعاليات**\n\n` +
-        `👑 **القيادة:**\n${formatSection(stats.leadership)}\n\n` +
-        `🎉 **التنظيم:**\n${formatSection(stats.organization)}\n\n` +
-        `🪖 **الإشراف:**\n${formatSection(stats.supervision)}`
-    );
-  }
+    for (const organizer of parsed.organizersList) {
+      addStat(stats.organization, organizer, parsed.eventsCount);
+    }
 
-  if (normalizedCmd === '!تصفير' || normalizedCmd === 'تصفير') {
-    saveStats({ leadership: {}, organization: {}, supervision: {} });
-    return message.reply(
-      '🗑️ تم تصفير جميع إحصائيات القيادة والتنظيم والإشراف بنجاح.'
-    );
-  }
+    for (const supervisor of parsed.supervisionList) {
+      addStat(stats.supervision, supervisor, parsed.eventsCount);
+    }
 
-  const nContent = normalizeArabicAndText(message.content);
-  const looksLikeReport =
-    isEventNameLine(message.content) ||
-    nContent.includes('عدد مشاركين') ||
-    isParticipantsHeader(message.content);
+    saveStats(stats);
 
-  if (!looksLikeReport) return;
-
-  const parsed = parseReport(message.content);
-  const validation = validateReport(parsed);
-
-  if (!validation.isValid) {
+    await message.react('✅').catch(() => {});
     await message.reply(
-      `❌ **التقرير غير مكتمل أو مخالف للشروط (لم يتم احتسابه):**\n` +
-        validation.errors.map((err) => `• ${err}`).join('\n')
+      `✅ **تم اعتماد التقرير واحتساب (${parsed.eventsCount}) فعاليات:**\n` +
+        `• الفعاليات: ${parsed.eventsList.join(' + ')}\n` +
+        `• 👑 القيادة (${parsed.leadershipList.join('، ')}): **+${parsed.eventsCount}**` +
+        (parsed.organizersList.length > 0
+          ? `\n• 🎉 التنظيم (${parsed.organizersList.join('، ')}): **+${parsed.eventsCount}**`
+          : '') +
+        (parsed.supervisionList.length > 0
+          ? `\n• 🪖 الإشراف (${parsed.supervisionList.join('، ')}): **+${parsed.eventsCount}**`
+          : '')
     );
-    return;
+  } catch (err) {
+    console.error('❌ خطأ أثناء معالجة الرسالة:', err);
   }
-
-  const stats = loadStats();
-
-  for (const leader of parsed.leadershipList) {
-    addStat(stats.leadership, leader, parsed.eventsCount);
-  }
-
-  for (const organizer of parsed.organizersList) {
-    addStat(stats.organization, organizer, parsed.eventsCount);
-  }
-
-  for (const supervisor of parsed.supervisionList) {
-    addStat(stats.supervision, supervisor, parsed.eventsCount);
-  }
-
-  saveStats(stats);
-
-  await message.react('✅');
-  await message.reply(
-    `✅ **تم اعتماد التقرير واحتساب (${parsed.eventsCount}) فعاليات:**\n` +
-      `• الفعاليات: ${parsed.eventsList.join(' + ')}\n` +
-      `• 👑 القيادة (${parsed.leadershipList.join('، ')}): **+${parsed.eventsCount}**` +
-      (parsed.organizersList.length > 0
-        ? `\n• 🎉 التنظيم (${parsed.organizersList.join('، ')}): **+${parsed.eventsCount}**`
-        : '') +
-      (parsed.supervisionList.length > 0
-        ? `\n• 🪖 الإشراف (${parsed.supervisionList.join('، ')}): **+${parsed.eventsCount}**`
-        : '')
-  );
 });
 
 if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
