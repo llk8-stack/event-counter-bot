@@ -8,13 +8,9 @@ const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
-// المشرفون المسموح لهم فقط (أنت وكوردو)
-const ALLOWED_SUPERVISORS = [
-  'kurdo ali',
-  'kurdo',
-  'dr abood',
-  'abood',
-];
+// معرفات/أسماء كوردو وأنت (عبوود)
+const KURDO_NAMES = ['kurdo ali', 'kurdo', 'كوردو علي', 'كوردو'];
+const ABOOD_NAMES = ['dr abood', 'abood', 'عبوود', 'عبود', 'دكتور عبود'];
 
 // الأسماء المعتمدة للتنظيم فقط (عدّل أو أضف حسب حاجتك)
 const ALLOWED_ORGANIZERS = [
@@ -62,11 +58,10 @@ function saveStats(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
-// توحيد النص لتجاهل الهمزات، التاء المربوطة/الهاء، الأرقام الترتيبية، والمسافات الزائدة
 function normalizeArabicAndText(str) {
   return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
-    .replace(/^\s*\d+\s*[-–—.)]*\s*/u, '')
+    .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
     .toLowerCase()
     .replace(/[أإآا]/g, 'ا')
     .replace(/[ةه]/g, 'ه')
@@ -81,7 +76,7 @@ function normalizeArabicAndText(str) {
 function cleanDisplayName(str) {
   return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
-    .replace(/^\s*\d+\s*[-–—.)]*\s*/u, '')
+    .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
     .replace(/[^\p{L}\p{N}\s+@./-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -91,7 +86,6 @@ function normalizeKey(name) {
   return normalizeArabicAndText(name);
 }
 
-// مقارنة مرنة تراعي اختلافات الإملاء الطفيفة أو المسافات أو الأرقام
 function isSamePersonFlexible(a, b) {
   const ka = normalizeKey(a);
   const kb = normalizeKey(b);
@@ -117,6 +111,10 @@ function isSamePersonFlexible(a, b) {
 
 function isInListFlexible(person, list) {
   return list.some((item) => isSamePersonFlexible(person, item));
+}
+
+function matchesAnyName(person, nameList) {
+  return nameList.some((n) => isSamePersonFlexible(person, n));
 }
 
 function splitPeople(rawValue) {
@@ -225,15 +223,54 @@ function parseReport(content) {
     }
   }
 
-  // استبعاد قائد الفعالية إذا وُجد في التنظيم
-  const filteredOrganizers = rawOrganizersList.filter(
-    (org) => !isInListFlexible(org, leadershipList)
+  // تحديد وجود كوردو وعبوود ضمن المشاركين
+  const kurdoInParticipants = participantsNames.find((p) =>
+    matchesAnyName(p, KURDO_NAMES)
+  );
+  const aboodInParticipants = participantsNames.find((p) =>
+    matchesAnyName(p, ABOOD_NAMES)
   );
 
-  // المشرفون المسموح لهم فقط (أنت وكوردو)
-  const filteredSupervisors = rawSupervisionList.filter((sup) =>
-    ALLOWED_SUPERVISORS.some((allowed) => isSamePersonFlexible(sup, allowed))
-  );
+  const kurdoIsLeader =
+    kurdoInParticipants && isInListFlexible(kurdoInParticipants, leadershipList);
+  const aboodIsLeader =
+    aboodInParticipants && isInListFlexible(aboodInParticipants, leadershipList);
+
+  const supervisionList = [];
+  const extraOrganizersFromSup = [];
+
+  // إذا موجودين الاثنين بنفس الفعالية ضمن المشاركين: كوردو إشراف وأنت تنظيم
+  if (kurdoInParticipants && aboodInParticipants) {
+    if (!kurdoIsLeader) {
+      supervisionList.push(kurdoInParticipants);
+    }
+    if (!aboodIsLeader) {
+      extraOrganizersFromSup.push(aboodInParticipants);
+    }
+  } else {
+    // إذا كوردو بس موجود في المشاركين: يكون إشراف
+    if (kurdoInParticipants && !kurdoIsLeader) {
+      supervisionList.push(kurdoInParticipants);
+    }
+    // إذا أنت بس موجود في المشاركين: تكون إشراف
+    if (aboodInParticipants && !aboodIsLeader) {
+      supervisionList.push(aboodInParticipants);
+    }
+  }
+
+  // المنظمون من الأسماء المعتمدة والموجودين ضمن المشاركين (وليسوا قادة)
+  const baseOrganizers = rawOrganizersList.filter((org) => {
+    if (isInListFlexible(org, leadershipList)) return false;
+    if (isInListFlexible(org, supervisionList)) return false;
+    return ALLOWED_ORGANIZERS.some((allowed) => isSamePersonFlexible(org, allowed));
+  });
+
+  const organizersList = [...baseOrganizers];
+  for (const extraOrg of extraOrganizersFromSup) {
+    if (!isInListFlexible(extraOrg, organizersList)) {
+      organizersList.push(extraOrg);
+    }
+  }
 
   return {
     eventsList,
@@ -242,9 +279,9 @@ function parseReport(content) {
     declaredParticipantsCount,
     leadershipList,
     rawOrganizersList,
-    organizersList: filteredOrganizers,
+    organizersList,
     rawSupervisionList,
-    supervisionList: filteredSupervisors,
+    supervisionList,
     participantsNames,
   };
 }
@@ -287,9 +324,10 @@ function validateReport(parsed) {
     );
   }
 
-  // 1. إذا وُجد شخص من المنظمين المعتمدين ضمن المشاركين (وليس هو قائد الفعالية)، يجب أن يُكتب في التنظيم
+  // 1. إذا وُجد شخص من المنظمين المعتمدين ضمن المشاركين (وليس قائد الفعالية)، يجب أن يكون في التنظيم
   for (const participant of parsed.participantsNames) {
     if (isInListFlexible(participant, parsed.leadershipList)) continue;
+    if (isInListFlexible(participant, parsed.supervisionList)) continue;
 
     const isAllowedOrg = ALLOWED_ORGANIZERS.some((allowedOrg) =>
       isSamePersonFlexible(participant, allowedOrg)
@@ -302,7 +340,7 @@ function validateReport(parsed) {
     }
   }
 
-  // 2. أي شخص مكتوب في التنظيم يجب أن يكون موجوداً أيضاً ضمن المشاركين
+  // 2. أي شخص مكتوب في التنظيم يجب أن يكون موجوداً ضمن المشاركين
   for (const org of parsed.organizersList) {
     if (!isInListFlexible(org, parsed.participantsNames)) {
       errors.push(
@@ -311,18 +349,8 @@ function validateReport(parsed) {
     }
   }
 
-  // 3. أي شخص مكتوب في الإشراف يجب أن يكون موجوداً أيضاً ضمن المشاركين (وأن يكون من المشرفين المعتمدين)
-  for (const sup of parsed.rawSupervisionList) {
-    const isAllowedSup = ALLOWED_SUPERVISORS.some((allowed) =>
-      isSamePersonFlexible(sup, allowed)
-    );
-    if (!isAllowedSup) {
-      errors.push(
-        `خانة \`اشراف\` مخصصة للمشرفين المعتمدين فقط؛ الاسم (${sup}) غير مسموح.`
-      );
-      continue;
-    }
-
+  // 3. أي شخص في الإشراف يجب أن يكون موجوداً ضمن المشاركين
+  for (const sup of parsed.supervisionList) {
     if (!isInListFlexible(sup, parsed.participantsNames)) {
       errors.push(
         `المشرف (${sup}) يجب أن يكون مكتوباً أيضاً ضمن \`اسماء المشاركين\`.`
@@ -356,15 +384,18 @@ client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
 
   const isTargetForum =
+    !FORUM_CHANNEL_ID ||
     message.channel.id === FORUM_CHANNEL_ID ||
-    message.channel.parentId === FORUM_CHANNEL_ID;
+    message.channel.parentId === FORUM_CHANNEL_ID ||
+    (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
 
   if (!isTargetForum) return;
 
   const trimmed = message.content.trim();
+  const normalizedCmd = normalizeArabicAndText(trimmed);
 
-  // أمر عرض الإحصائيات: !احصائيات
-  if (normalizeArabicAndText(trimmed) === '!احصائيات') {
+  // أمر عرض الإحصائيات: !احصائيات أو !إحصائيات
+  if (normalizedCmd === '!احصائيات' || normalizedCmd === '!احصاءات') {
     const stats = loadStats();
 
     const formatSection = (bucket) => {
@@ -384,7 +415,7 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // أمر تصفير الإحصائيات: !تصفير
-  if (normalizeArabicAndText(trimmed) === '!تصفير') {
+  if (normalizedCmd === '!تصفير') {
     saveStats({ leadership: {}, organization: {}, supervision: {} });
     return message.reply(
       '🗑️ تم تصفير جميع إحصائيات القيادة والتنظيم والإشراف بنجاح.'
@@ -442,11 +473,6 @@ client.on(Events.MessageCreate, async (message) => {
 
 if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
   console.error('❌ لم يتم ضبط DISCORD_TOKEN بعد.');
-  process.exit(1);
-}
-
-if (!FORUM_CHANNEL_ID || FORUM_CHANNEL_ID === 'ضع_ايدي_قناة_الفورم_هنا') {
-  console.error('❌ لم يتم ضبط FORUM_CHANNEL_ID بعد.');
   process.exit(1);
 }
 
