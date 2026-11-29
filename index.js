@@ -548,11 +548,15 @@ client.on(Events.MessageCreate, async (message) => {
 
     // أمر عرض الإحصائيات: !احصائيات / !إحصائيات / احصائيات
     if (
-      normalizedCmd === '!احصائيات' ||
-      normalizedCmd === '!احصاءات' ||
-      normalizedCmd === 'احصائيات' ||
-      normalizedCmd === 'احصاءات'
-    ) {
+  normalizedCmd.includes('احصائيات') ||
+  normalizedCmd.includes('احصاءات')
+) {
+  const stats = loadStats();
+  const reportText = buildAdminReportText(stats);
+  await sendLongReply(message, reportText);
+  return;
+}
+
       const stats = loadStats();
       const reportText = buildAdminReportText(stats);
       await sendLongReply(message, reportText);
