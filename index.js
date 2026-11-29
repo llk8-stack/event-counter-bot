@@ -8,11 +8,11 @@ const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
-// أسماء كوردو وأنت (عبوود) — المشرفون فقط
+// أسماء كوردو وعبوود — المشرفون فقط
 const KURDO_NAMES = ['kurdo ali', 'kurdo', 'كوردو علي', 'كوردو'];
 const ABOOD_NAMES = ['dr abood', 'abood', 'عبوود', 'عبود', 'دكتور عبود'];
 
-// الأسماء المعتمدة للتنظيم فقط (عدّل أو أضف حسب حاجتك)
+// الأسماء المعتمدة للتنظيم فقط
 const ALLOWED_ORGANIZERS = [
   'sir hossein',
   'ali aim',
@@ -25,15 +25,7 @@ const ALLOWED_ORGANIZERS = [
   'mr yeslm',
 ];
 
-// الهيكل الإداري للنموذج الثابت
-const ADMIN_HEADS = [
-  { key: 'kurdo', label: 'Kurdo ali', role: 'admin', evaluation: null },
-];
-
-const EVENT_MANAGEMENT = [
-  { key: 'abood', label: 'Dr Abood', role: 'management', evaluation: 'لا يوجد تقييم بعذر' },
-];
-
+// الأعضاء والتقييمات في النموذج الإداري
 const TEAM_MEMBERS = [
   { key: 'abdullah', label: 'Dr ABDULLAH', evaluation: 'لا يوجد تقييم بعذر' },
   { key: 'ali_aim', label: 'Ali Aim', evaluation: 'ممتاز' },
@@ -53,7 +45,7 @@ http
     res.end('Bot is running');
   })
   .listen(PORT, () => {
-    console.log(`🌐 HTTP server listening on port ${PORT}`);
+    console.log(`HTTP server listening on port ${PORT}`);
   });
 
 const client = new Client({
@@ -111,7 +103,7 @@ function normalizeKey(name) {
   return normalizeArabicAndText(name);
 }
 
-// استخراج الفعاليات وحساب عددها بدقة سواء فُصلت بـ (+) أو (-) أو (و) أو فواصل
+// استخراج الفعاليات وحساب عددها بدقة عبر مختلف الفواصل
 function extractEventsList(rawEventsText) {
   const cleanedRaw = String(rawEventsText || '').trim();
   if (!cleanedRaw) return [];
@@ -536,7 +528,7 @@ async function sendLongReply(message, fullText) {
 }
 
 client.once(Events.ClientReady, (c) => {
-  console.log(`✅ البوت جاهز ويعمل باسم: ${c.user.tag}`);
+  console.log(`Bot is ready as ${c.user.tag}`);
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -548,15 +540,9 @@ client.on(Events.MessageCreate, async (message) => {
 
     // أمر عرض الإحصائيات: !احصائيات / !إحصائيات / احصائيات
     if (
-  normalizedCmd.includes('احصائيات') ||
-  normalizedCmd.includes('احصاءات')
-) {
-  const stats = loadStats();
-  const reportText = buildAdminReportText(stats);
-  await sendLongReply(message, reportText);
-  return;
-}
-
+      normalizedCmd.includes('احصائيات') ||
+      normalizedCmd.includes('احصاءات')
+    ) {
       const stats = loadStats();
       const reportText = buildAdminReportText(stats);
       await sendLongReply(message, reportText);
@@ -628,12 +614,12 @@ client.on(Events.MessageCreate, async (message) => {
           : '')
     );
   } catch (err) {
-    console.error('❌ خطأ أثناء معالجة الرسالة:', err);
+    console.error('Error handling message:', err);
   }
 });
 
 if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
-  console.error('❌ لم يتم ضبط DISCORD_TOKEN بعد.');
+  console.error('DISCORD_TOKEN is not set.');
   process.exit(1);
 }
 
