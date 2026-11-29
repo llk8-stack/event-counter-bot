@@ -1,10 +1,12 @@
 const { Client, GatewayIntentBits, Events } = require('discord.js');
 const fs = require('fs');
+const http = require('http');
 
 // ================== الإعدادات الأساسية ==================
 const TOKEN = process.env.DISCORD_TOKEN || 'ضع_توكن_البوت_هنا';
 const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const DATA_FILE = './stats.json';
+const PORT = process.env.PORT || 3000;
 
 // أسماء/ألقاب القائد والنائب المسموح لهم في خانة الإشراف
 const LEADERS_AND_DEPUTIES = [
@@ -14,6 +16,16 @@ const LEADERS_AND_DEPUTIES = [
   'abood',
 ];
 // ========================================================
+
+// فتح منفذ HTTP ليتوافق مع Web Service في Render
+http
+  .createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bot is running');
+  })
+  .listen(PORT, () => {
+    console.log(`🌐 HTTP server listening on port ${PORT}`);
+  });
 
 const client = new Client({
   intents: [
@@ -42,7 +54,6 @@ function saveStats(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
-// توحيد الحروف العربية (همزات، تاء مربوطة/هاء، ألف مقصورة) والمسافات
 function normalizeArabicAndText(str) {
   return String(str || '')
     .replace(/<@!?(\d+)>/g, '$1')
@@ -69,7 +80,6 @@ function normalizeKey(name) {
   return normalizeArabicAndText(name);
 }
 
-// تقسيم الأشخاص بدون تقطيع الأسماء الثنائية بالمسافة العادية
 function splitPeople(rawValue) {
   if (!rawValue) return [];
   return String(rawValue)
@@ -84,7 +94,7 @@ function splitPeople(rawValue) {
 
 function isEventNameLine(line) {
   const n = normalizeArabicAndText(line);
-  return n.includes('اسم فعاليه') || n.includes('اسم فعاليه') || n.startsWith('فعاليه');
+  return n.includes('اسم فعاليه') || n.startsWith('فعاليه');
 }
 
 function isParticipantsHeader(line) {
@@ -223,7 +233,6 @@ function validateReport(parsed) {
     parsed.participantsNames.map(normalizeKey)
   );
 
-  // الإشراف يجب أن يكون ضمن اسماء المشاركين (أما القيادة فلا يُشترط وجودها في المشاركين)
   for (const sup of parsed.supervisionList) {
     if (!normalizedParticipants.has(normalizeKey(sup))) {
       errors.push(
@@ -232,7 +241,6 @@ function validateReport(parsed) {
     }
   }
 
-  // التنظيم يجب أن يكون ضمن اسماء المشاركين
   for (const org of parsed.organizersList) {
     if (!normalizedParticipants.has(normalizeKey(org))) {
       errors.push(
@@ -241,7 +249,6 @@ function validateReport(parsed) {
     }
   }
 
-  // الإشراف مقتصر على القائد أو النائب
   for (const sup of parsed.supervisionList) {
     const normalizedSup = normalizeKey(sup);
     const isAllowedSupervisor = LEADERS_AND_DEPUTIES.some((roleName) =>
@@ -283,7 +290,6 @@ client.on(Events.MessageCreate, async (message) => {
 
   const trimmed = message.content.trim();
 
-  // أمر عرض الإحصائيات: !احصائيات
   if (normalizeArabicAndText(trimmed) === '!احصائيات') {
     const stats = loadStats();
 
@@ -303,7 +309,6 @@ client.on(Events.MessageCreate, async (message) => {
     );
   }
 
-  // أمر تصفير الإحصائيات: !تصفير
   if (normalizeArabicAndText(trimmed) === '!تصفير') {
     saveStats({ leadership: {}, organization: {}, supervision: {} });
     return message.reply(
