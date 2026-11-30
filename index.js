@@ -4,7 +4,7 @@ const http = require('http');
 
 const TOKEN = process.env.DISCORD_TOKEN || 'ضع_توكن_البوت_هنا';
 const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
-const OWNER_ID = process.env.OWNER_ID || '1576755789312294965';
+const OWNER_ID = process.env.OWNER_ID || '1310352634485670009';
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
