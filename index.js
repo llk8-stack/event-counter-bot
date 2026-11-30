@@ -29,6 +29,34 @@ const ALLOWED_ORGANIZERS = [
   'mr yeslm',
 ];
 
+const KNOWN_EVENT_LABELS = [
+  { key: 'تيزر', label: '⚡ تيزر' },
+  { key: 'دق الباب', label: '🚪 دق الباب' },
+  { key: 'سباق', label: '🏃 سباق' },
+  { key: 'شد الحبل', label: '🪢 شد الحبل' },
+  { key: 'الطلقة المحظورة', label: '🚫 الطلقة المحظورة' },
+  { key: 'الجاسوس', label: '🕵️ الجاسوس' },
+  { key: 'حجر - ورقة - مقص', label: '✂️ حجر - ورقة - مقص' },
+  { key: 'سؤال وجواب', label: '❓ سؤال وجواب' },
+  { key: 'الكرسي', label: '🪑 الكرسي' },
+  { key: 'المصارعة', label: '🤼 المصارعة' },
+  { key: 'احزر الرقم', label: '🔢 احزر الرقم' },
+  { key: 'حماية القائد', label: '👑 حماية القائد' },
+  { key: 'الاستيلاء', label: '🚩 الاستيلاء' },
+  { key: 'نظرة أولى', label: '👀 نظرة أولى' },
+  { key: 'ردة فعل سريع', label: '🏎️ ردة فعل سريع' },
+  { key: 'الحظ', label: '🚫 الحظ' },
+  { key: 'أرقام', label: '🔢 أرقام' },
+  { key: 'دعس لاعبين', label: '🚗 دعس لاعبين' },
+  { key: 'تيزر جماعي', label: '💂 تيزر جماعي' },
+  { key: 'توازن', label: '🏂 توازن' },
+  { key: 'ممرات الموت', label: '⚰️ ممرات الموت' },
+  { key: 'غرفة تعذيب', label: '💀 غرفة تعذيب' },
+  { key: 'رهينة', label: '🗿 رهينة' },
+  { key: 'بدل مكانك', label: '🤼 بدل مكانك' },
+  { key: 'نار وثلج', label: '🔥❄️ نار وثلج' },
+];
+
 http
   .createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -51,7 +79,10 @@ function getDefaultData() {
     leadership: {},
     organization: {},
     supervision: {},
-    lastWeekEvents: 182,
+    eventCounts: {},
+    jointFactions: 0,
+    jointAdmin: 0,
+    lastWeekEvents: 184,
     newMembers: [],
     leftMembers: [],
     weeklyDeparted: [],
@@ -74,6 +105,16 @@ function normalizeStatsPayload(parsed) {
       src.supervision && typeof src.supervision === 'object'
         ? src.supervision
         : {},
+    eventCounts:
+      src.eventCounts && typeof src.eventCounts === 'object'
+        ? src.eventCounts
+        : {},
+    jointFactions:
+      typeof src.jointFactions === 'number'
+        ? src.jointFactions
+        : defaults.jointFactions,
+    jointAdmin:
+      typeof src.jointAdmin === 'number' ? src.jointAdmin : defaults.jointAdmin,
     lastWeekEvents:
       typeof src.lastWeekEvents === 'number'
         ? src.lastWeekEvents
@@ -236,6 +277,58 @@ function cleanName(str) {
     .trim();
 }
 
+function canonicalEventName(rawEvent) {
+  const n = normalizeText(rawEvent)
+    .replace(/^(?:اسم\s*فعاليه|فعاليه)\s*/iu, '')
+    .trim();
+
+  if (!n) return '';
+  if (n.includes('تيزر جماعي')) return 'تيزر جماعي';
+  if (
+    n === 'تيزر' ||
+    n.startsWith('تيزر ') ||
+    n.endsWith(' تيزر') ||
+    n.includes('فايت تيزر')
+  ) {
+    return 'تيزر';
+  }
+  if (n.includes('دق الباب')) return 'دق الباب';
+  if (n.includes('سباق')) return 'سباق';
+  if (n.includes('شد الحبل')) return 'شد الحبل';
+  if (n.includes('الطلقه المحظوره') || n.includes('طلقه محظوره')) {
+    return 'الطلقة المحظورة';
+  }
+  if (n.includes('الجاسوس') || n === 'جاسوس') return 'الجاسوس';
+  if (
+    n.includes('حجر') &&
+    n.includes('ورقه') &&
+    n.includes('مقص')
+  ) {
+    return 'حجر - ورقة - مقص';
+  }
+  if (n.includes('سوال وجواب') || n.includes('سؤال وجواب')) {
+    return 'سؤال وجواب';
+  }
+  if (n.includes('الكرسي') || n === 'كرسي') return 'الكرسي';
+  if (n.includes('المصارعه') || n.includes('مصارعه')) return 'المصارعة';
+  if (n.includes('احزر الرقم') || n.includes('احزر')) return 'احزر الرقم';
+  if (n.includes('حمايه القائد')) return 'حماية القائد';
+  if (n.includes('الاستيلاء') || n.includes('استيلاء')) return 'الاستيلاء';
+  if (n.includes('نظره اولي') || n.includes('نظره اولى')) return 'نظرة أولى';
+  if (n.includes('رده فعل')) return 'ردة فعل سريع';
+  if (n.includes('الحظ') || n === 'حظ') return 'الحظ';
+  if (n === 'ارقام' || n.includes('ارقام')) return 'أرقام';
+  if (n.includes('دعس')) return 'دعس لاعبين';
+  if (n.includes('توازن')) return 'توازن';
+  if (n.includes('ممرات الموت')) return 'ممرات الموت';
+  if (n.includes('غرفه تعذيب')) return 'غرفة تعذيب';
+  if (n.includes('رهينه')) return 'رهينة';
+  if (n.includes('بدل مكانك')) return 'بدل مكانك';
+  if (n.includes('نار وثلج')) return 'نار وثلج';
+
+  return cleanName(rawEvent);
+}
+
 function extractEventsList(rawEventsText) {
   const cleanedRaw = String(rawEventsText || '').trim();
   if (!cleanedRaw) return [];
@@ -243,7 +336,24 @@ function extractEventsList(rawEventsText) {
   return cleanedRaw
     .split(/\s*(?:\+|[-–—]+|[،,;؛'’]+|\s+و\s+)\s*/u)
     .map((part) => cleanName(part))
-    .filter((part) => part.length > 0);
+    .filter((part) => {
+      if (!part) return false;
+      const n = normalizeText(part);
+      if (
+        n === 'مشتركه' ||
+        n === 'مشتركة' ||
+        n === 'فعاليه مشتركه' ||
+        n === 'فعاليه مشتركة' ||
+        n === 'فعاليه ترفيهيه' ||
+        n === 'ترفيهيه' ||
+        n === 'فعاليه ادمن' ||
+        n === 'ادمن' ||
+        n === 'admin'
+      ) {
+        return false;
+      }
+      return true;
+    });
 }
 
 function isSamePerson(a, b) {
@@ -339,7 +449,20 @@ function extractFieldValue(line, keywordRegex) {
 
 function isEventNameLine(line) {
   const n = normalizeText(line);
-  return n.includes('اسم فعاليه') || n.startsWith('فعاليه');
+  return n.includes('اسم فعاليه');
+}
+
+function isHeaderCategoryLine(line) {
+  const n = normalizeText(line);
+  if (isEventNameLine(line)) return false;
+  return (
+    n.startsWith('فعاليه ') ||
+    n === 'فعاليه' ||
+    n === 'مشتركه' ||
+    n === 'مشتركة' ||
+    n === 'ادمن' ||
+    n === 'admin'
+  );
 }
 
 function isDateLine(line) {
@@ -375,6 +498,7 @@ function isParticipantsHeader(line) {
 function isAnyKnownSectionLine(line) {
   return (
     isEventNameLine(line) ||
+    isHeaderCategoryLine(line) ||
     isDateLine(line) ||
     isParticipantsCountLine(line) ||
     isLeadershipLine(line) ||
@@ -398,10 +522,31 @@ function parseReport(content) {
   let rawOrganizersList = [];
   let rawSupervisionList = [];
   let participantsNames = [];
+  let isJointFaction = false;
+  let isJointAdmin = false;
 
-  let activeSection = null; // 'events' | 'leader' | 'org' | 'sup' | 'participants'
+  let activeSection = null;
 
   for (const line of lines) {
+    const nLine = normalizeText(line);
+
+    if (
+      nLine.includes('مشتركه') ||
+      nLine.includes('مشتركة') ||
+      nLine.includes('فصائل') ||
+      nLine.includes('فصيل')
+    ) {
+      isJointFaction = true;
+    }
+
+    if (
+      nLine.includes('ادمن') ||
+      /\badmin\b/i.test(nLine) ||
+      nLine.includes('اداره')
+    ) {
+      isJointAdmin = true;
+    }
+
     if (isParticipantsHeader(line)) {
       activeSection = 'participants';
       const afterColon = line.includes(':')
@@ -415,11 +560,13 @@ function parseReport(content) {
 
     if (isEventNameLine(line)) {
       activeSection = 'events';
-      const rawEvents = extractFieldValue(
-        line,
-        /^(?:اسم\s*فعاليه|فعاليه)\s*/iu
-      );
+      const rawEvents = extractFieldValue(line, /^اسم\s*فعاليه\s*/iu);
       eventsList.push(...extractEventsList(rawEvents));
+      continue;
+    }
+
+    if (isHeaderCategoryLine(line)) {
+      activeSection = null;
       continue;
     }
 
@@ -536,6 +683,8 @@ function parseReport(content) {
     aboodInParticipants,
     kurdoIsLeader,
     aboodIsLeader,
+    isJointFaction,
+    isJointAdmin,
   };
 }
 
@@ -647,6 +796,60 @@ function addStat(bucket, displayName, count) {
   bucket[key] = { name: displayName, count };
 }
 
+function addEventCount(eventCountsBucket, rawEventName) {
+  const canonical = canonicalEventName(rawEventName);
+  if (!canonical) return;
+  const key = normalizeText(canonical);
+  if (!key) return;
+  if (!eventCountsBucket[key]) {
+    eventCountsBucket[key] = { name: canonical, count: 0 };
+  }
+  eventCountsBucket[key].count += 1;
+}
+
+function getEventCountByKey(eventCountsBucket, eventKey) {
+  const targetNorm = normalizeText(eventKey);
+  let total = 0;
+  for (const item of Object.values(eventCountsBucket || {})) {
+    const itemNorm = normalizeText(item.name || '');
+    if (itemNorm === targetNorm || canonicalEventName(item.name) === eventKey) {
+      total += Number(item.count || 0);
+    }
+  }
+  return total;
+}
+
+function buildEventDetailsLines(eventCountsBucket) {
+  const bucket =
+    eventCountsBucket && typeof eventCountsBucket === 'object'
+      ? eventCountsBucket
+      : {};
+
+  const lines = [];
+  const usedNorms = new Set();
+
+  for (const known of KNOWN_EVENT_LABELS) {
+    const count = getEventCountByKey(bucket, known.key);
+    lines.push(`- ${known.label}: ${count}`);
+    usedNorms.add(normalizeText(known.key));
+  }
+
+  for (const item of Object.values(bucket)) {
+    const name = String(item.name || '').trim();
+    const norm = normalizeText(name);
+    if (!name || !norm || usedNorms.has(norm)) continue;
+    const isKnown = KNOWN_EVENT_LABELS.some(
+      (k) => normalizeText(k.key) === norm || canonicalEventName(name) === k.key
+    );
+    if (!isKnown) {
+      lines.push(`- 🎮 ${name}: ${Number(item.count || 0)}`);
+      usedNorms.add(norm);
+    }
+  }
+
+  return lines.join('\n');
+}
+
 function sumForPerson(bucket, personName) {
   let total = 0;
   for (const item of Object.values(bucket)) {
@@ -710,7 +913,9 @@ function buildSimpleStatsMessage(stats) {
   return (
     `إحصائيات الفعاليات:\n\n` +
     rows.join('\n') +
-    `\n\nإجمالي فعاليات القيادة: ${totalLeadershipEvents}`
+    `\n\nإجمالي فعاليات القيادة: ${totalLeadershipEvents}` +
+    `\nمع الفصائل: ${Number(stats.jointFactions || 0)}` +
+    `\nمع الإدارة (Admin): ${Number(stats.jointAdmin || 0)}`
   );
 }
 
@@ -805,7 +1010,10 @@ function buildWeeklyAdminReport(stats) {
     (acc, item) => acc + Number(item.count || 0),
     0
   );
-  const lastWeekEvents = Number(stats.lastWeekEvents ?? 182);
+  const lastWeekEvents = Number(stats.lastWeekEvents ?? 184);
+  const jointFactions = Number(stats.jointFactions || 0);
+  const jointAdmin = Number(stats.jointAdmin || 0);
+  const eventDetailsText = buildEventDetailsLines(stats.eventCounts);
 
   const newMembersText =
     Array.isArray(stats.newMembers) && stats.newMembers.length > 0
@@ -839,6 +1047,11 @@ function buildWeeklyAdminReport(stats) {
     `${newMembersText}\n\n` +
     `المغادرون\n\n` +
     `${leftMembersText}\n\n` +
+    `🤝 الفعاليات المشتركة\n` +
+    `▫️ مع الفصائل: ${jointFactions}\n` +
+    `▫️ مع الإدارة (Admin): ${jointAdmin}\n\n` +
+    `📋 التفاصيل:\n` +
+    `${eventDetailsText}\n\n` +
     `عدد فعاليات هاد الاسبوع:${currentWeekEvents}\n\n` +
     `عدد فعاليات أسبوع الماضي: ${lastWeekEvents}\n\n` +
     `🌟 ختام التقرير\n\n` +
@@ -856,10 +1069,13 @@ function createArchiveEntry(stats) {
   return {
     archivedAt: new Date().toISOString(),
     weekEvents: currentWeekEvents,
-    lastWeekEvents: Number(stats.lastWeekEvents ?? 182),
+    lastWeekEvents: Number(stats.lastWeekEvents ?? 184),
+    jointFactions: Number(stats.jointFactions || 0),
+    jointAdmin: Number(stats.jointAdmin || 0),
     leadership: stats.leadership || {},
     organization: stats.organization || {},
     supervision: stats.supervision || {},
+    eventCounts: stats.eventCounts || {},
     newMembers: Array.isArray(stats.newMembers) ? [...stats.newMembers] : [],
     departedMembers: Array.isArray(stats.weeklyDeparted)
       ? [...stats.weeklyDeparted]
@@ -952,6 +1168,9 @@ client.on(Events.MessageCreate, async (message) => {
         leadership: {},
         organization: {},
         supervision: {},
+        eventCounts: {},
+        jointFactions: 0,
+        jointAdmin: 0,
         lastWeekEvents: entry.weekEvents,
         newMembers: [],
         leftMembers: [],
@@ -1077,7 +1296,7 @@ client.on(Events.MessageCreate, async (message) => {
       if (!isOwner) return;
       const numMatch = rawTrimmed.match(/\d+/);
       if (!numMatch) {
-        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 182`');
+        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 184`');
         return;
       }
       const stats = await loadStats();
@@ -1128,6 +1347,16 @@ client.on(Events.MessageCreate, async (message) => {
     for (const supervisor of parsed.supervisionList) {
       addStat(stats.supervision, supervisor, parsed.eventsCount);
     }
+    for (const evName of parsed.eventsList) {
+      addEventCount(stats.eventCounts, evName);
+    }
+
+    if (parsed.isJointFaction) {
+      stats.jointFactions = Number(stats.jointFactions || 0) + parsed.eventsCount;
+    }
+    if (parsed.isJointAdmin) {
+      stats.jointAdmin = Number(stats.jointAdmin || 0) + parsed.eventsCount;
+    }
 
     await saveStats(stats);
 
@@ -1142,6 +1371,12 @@ client.on(Events.MessageCreate, async (message) => {
     }
     if (parsed.supervisionList.length > 0) {
       replyText += `\n- الإشراف (${parsed.supervisionList.join('، ')}): +${parsed.eventsCount}`;
+    }
+    if (parsed.isJointFaction) {
+      replyText += `\n- مع الفصائل: +${parsed.eventsCount}`;
+    }
+    if (parsed.isJointAdmin) {
+      replyText += `\n- مع الإدارة (Admin): +${parsed.eventsCount}`;
     }
 
     await safeReply(message, replyText);
