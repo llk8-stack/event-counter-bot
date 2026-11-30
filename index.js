@@ -279,7 +279,7 @@ function cleanName(str) {
 
 function canonicalEventName(rawEvent) {
   const n = normalizeText(rawEvent)
-    .replace(/^(?:اسم\s*فعاليه|فعاليه)\s*/iu, '')
+    .replace(/^(?:اسم\s*(?:ال)?فعاليه|(?:ال)?فعاليه)\s*/iu, '')
     .trim();
 
   if (!n) return '';
@@ -344,6 +344,7 @@ function extractEventsList(rawEventsText) {
         n === 'مشتركة' ||
         n === 'فعاليه مشتركه' ||
         n === 'فعاليه مشتركة' ||
+        n === 'الفعاليه المشتركه' ||
         n === 'فعاليه ترفيهيه' ||
         n === 'ترفيهيه' ||
         n === 'فعاليه ادمن' ||
@@ -449,7 +450,7 @@ function extractFieldValue(line, keywordRegex) {
 
 function isEventNameLine(line) {
   const n = normalizeText(line);
-  return n.includes('اسم فعاليه');
+  return n.includes('اسم فعاليه') || n.includes('اسم الفعاليه');
 }
 
 function isHeaderCategoryLine(line) {
@@ -457,7 +458,9 @@ function isHeaderCategoryLine(line) {
   if (isEventNameLine(line)) return false;
   return (
     n.startsWith('فعاليه ') ||
+    n.startsWith('الفعاليه ') ||
     n === 'فعاليه' ||
+    n === 'الفعاليه' ||
     n === 'مشتركه' ||
     n === 'مشتركة' ||
     n === 'ادمن' ||
@@ -472,22 +475,22 @@ function isDateLine(line) {
 
 function isParticipantsCountLine(line) {
   const n = normalizeText(line);
-  return n.includes('عدد مشاركين');
+  return n.includes('عدد مشاركين') || n.includes('عدد المشاركين');
 }
 
 function isLeadershipLine(line) {
   const n = normalizeText(line);
-  return n.startsWith('قياده') || n.includes('قياده');
+  return n.startsWith('قياده') || n.includes('قياده') || n.includes('القياده');
 }
 
 function isOrganizationLine(line) {
   const n = normalizeText(line);
-  return n.startsWith('تنظيم') || n.includes('تنظيم');
+  return n.startsWith('تنظيم') || n.includes('تنظيم') || n.includes('التنظيم');
 }
 
 function isSupervisionLine(line) {
   const n = normalizeText(line);
-  return n.startsWith('اشراف') || n.includes('اشراف');
+  return n.startsWith('اشراف') || n.includes('اشراف') || n.includes('الاشراف');
 }
 
 function isParticipantsHeader(line) {
@@ -562,7 +565,7 @@ function parseReport(content) {
       activeSection = 'events';
       const rawEvents = line.includes(':')
         ? line.split(':').slice(1).join(':').trim()
-        : cleanName(line).replace(/^.*اسم\s*فعال[ييه]ة?\s*/iu, '').trim();
+        : cleanName(line).replace(/^.*اسم\s*(?:ال)?فعال[ييه]ة?\s*/iu, '').trim();
       eventsList.push(...extractEventsList(rawEvents));
       continue;
     }
@@ -574,7 +577,7 @@ function parseReport(content) {
 
     if (isDateLine(line)) {
       activeSection = null;
-      const val = extractFieldValue(line, /^تاريخ\s*/iu);
+      const val = extractFieldValue(line, /^(?:ال)?تاريخ\s*/iu);
       if (val) dateValue = val;
       continue;
     }
@@ -590,21 +593,21 @@ function parseReport(content) {
 
     if (isLeadershipLine(line)) {
       activeSection = 'leader';
-      const rawLeader = extractFieldValue(line, /^قياده\s*/iu);
+      const rawLeader = extractFieldValue(line, /^(?:ال)?قياده\s*/iu);
       leadershipList.push(...splitPeople(rawLeader));
       continue;
     }
 
     if (isOrganizationLine(line)) {
       activeSection = 'org';
-      const rawOrg = extractFieldValue(line, /^تنظيم\s*/iu);
+      const rawOrg = extractFieldValue(line, /^(?:ال)?تنظيم\s*/iu);
       rawOrganizersList.push(...splitPeople(rawOrg));
       continue;
     }
 
     if (isSupervisionLine(line)) {
       activeSection = 'sup';
-      const rawSup = extractFieldValue(line, /^اشراف\s*/iu);
+      const rawSup = extractFieldValue(line, /^(?:ال)?اشراف\s*/iu);
       rawSupervisionList.push(...splitPeople(rawSup));
       continue;
     }
@@ -615,7 +618,12 @@ function parseReport(content) {
     }
 
     if (activeSection === 'events') {
-      eventsList.push(...extractEventsList(line));
+      const cleanedContinuation = cleanName(line);
+      if (cleanedContinuation && eventsList.length > 0 && !line.trim().startsWith('+')) {
+        eventsList[eventsList.length - 1] = `${eventsList[eventsList.length - 1]} ${cleanedContinuation}`.trim();
+      } else {
+        eventsList.push(...extractEventsList(line));
+      }
     } else if (activeSection === 'leader') {
       leadershipList.push(...splitPeople(line));
     } else if (activeSection === 'org') {
@@ -1322,6 +1330,7 @@ client.on(Events.MessageCreate, async (message) => {
     const looksLikeReport =
       isEventNameLine(message.content) ||
       cmd.includes('عدد مشاركين') ||
+      cmd.includes('عدد المشاركين') ||
       isParticipantsHeader(message.content);
 
     if (!looksLikeReport) return;
