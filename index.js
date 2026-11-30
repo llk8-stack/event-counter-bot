@@ -256,8 +256,8 @@ function normalizeText(str) {
     .replace(/<@!?(\d+)>/g, '$1')
     .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
     .toLowerCase()
-    .replace(/\bdr\b/g, 'doctor')
-    .replace(/\byip\b/g, 'vip')
+    .replace(/\bdr\b/gi, 'doctor')
+    .replace(/\byip\b/gi, 'vip')
     .replace(/[أإآا]/g, 'ا')
     .replace(/[ةه]/g, 'ه')
     .replace(/ى/g, 'ي')
@@ -560,7 +560,9 @@ function parseReport(content) {
 
     if (isEventNameLine(line)) {
       activeSection = 'events';
-      const rawEvents = extractFieldValue(line, /^اسم\s*فعاليه\s*/iu);
+      const rawEvents = line.includes(':')
+        ? line.split(':').slice(1).join(':').trim()
+        : cleanName(line).replace(/^.*اسم\s*فعال[ييه]ة?\s*/iu, '').trim();
       eventsList.push(...extractEventsList(rawEvents));
       continue;
     }
@@ -1352,7 +1354,8 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (parsed.isJointFaction) {
-      stats.jointFactions = Number(stats.jointFactions || 0) + parsed.eventsCount;
+      stats.jointFactions =
+        Number(stats.jointFactions || 0) + parsed.eventsCount;
     }
     if (parsed.isJointAdmin) {
       stats.jointAdmin = Number(stats.jointAdmin || 0) + parsed.eventsCount;
