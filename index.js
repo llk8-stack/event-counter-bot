@@ -4,6 +4,7 @@ const http = require('http');
 
 const TOKEN = process.env.DISCORD_TOKEN || 'ضع_توكن_البوت_هنا';
 const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
+const OWNER_ID = process.env.OWNER_ID || '1576755789312294965';
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
@@ -608,8 +609,11 @@ client.on(Events.MessageCreate, async (message) => {
 
     const rawTrimmed = String(message.content || '').trim();
     const cmd = normalizeText(rawTrimmed);
+    const isOwner = message.author.id === OWNER_ID;
 
+    // --- الأوامر الإدارية والإحصائية (محصورة بصاحب البوت فقط) ---
     if (cmd.includes('التقرير الاسبوعي')) {
+      if (!isOwner) return;
       const stats = loadStats();
       const reportText = buildWeeklyAdminReport(stats);
       await safeReply(message, reportText);
@@ -617,6 +621,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd.includes('احصائيات') || cmd.includes('احصاءات')) {
+      if (!isOwner) return;
       const stats = loadStats();
       const msgText = buildSimpleStatsMessage(stats);
       await safeReply(message, msgText);
@@ -624,6 +629,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd === '!تصفير' || cmd === 'تصفير') {
+      if (!isOwner) return;
       const fresh = getDefaultData();
       saveStats(fresh);
       await safeReply(message, 'تم تصفير جميع الإحصائيات بنجاح.');
@@ -631,6 +637,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd.startsWith('!عضو جديد ') || cmd.startsWith('عضو جديد ')) {
+      if (!isOwner) return;
       const nameVal = cleanName(
         rawTrimmed.replace(/^!?\s*عضو\s*جديد\s*/iu, '')
       );
@@ -654,6 +661,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd.startsWith('!مغادر ') || cmd.startsWith('مغادر ')) {
+      if (!isOwner) return;
       const nameVal = cleanName(rawTrimmed.replace(/^!?\s*مغادر\s*/iu, ''));
       if (!nameVal) {
         await safeReply(
@@ -672,6 +680,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd.startsWith('!تقييم ') || cmd.startsWith('تقييم ')) {
+      if (!isOwner) return;
       const rest = rawTrimmed.replace(/^!?\s*تقييم\s*/iu, '');
       const parts = rest.split(':');
       if (parts.length < 2) {
@@ -701,6 +710,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
+      if (!isOwner) return;
       const numMatch = rawTrimmed.match(/\d+/);
       if (!numMatch) {
         await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 182`');
@@ -716,6 +726,7 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
 
+    // --- فحص واعتماد التقارير في الفورم (متاح للجميع) ---
     const isTargetForum =
       !FORUM_CHANNEL_ID ||
       message.channel.id === FORUM_CHANNEL_ID ||
