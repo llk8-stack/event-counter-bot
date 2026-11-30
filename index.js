@@ -39,12 +39,24 @@ const client = new Client({
   ],
 });
 
+function getDefaultData() {
+  return {
+    leadership: {},
+    organization: {},
+    supervision: {},
+    lastWeekEvents: 182,
+    newMembers: ['Mr Yeslm'],
+    leftMembers: ['Jahan Fawzi'],
+    customEvaluations: {},
+  };
+}
+
 function loadStats() {
+  const defaults = getDefaultData();
   try {
     if (!fs.existsSync(DATA_FILE)) {
-      const initial = { leadership: {}, organization: {}, supervision: {} };
-      fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2));
-      return initial;
+      fs.writeFileSync(DATA_FILE, JSON.stringify(defaults, null, 2));
+      return defaults;
     }
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const parsed = JSON.parse(raw || '{}');
@@ -52,14 +64,35 @@ function loadStats() {
       leadership: parsed.leadership || {},
       organization: parsed.organization || {},
       supervision: parsed.supervision || {},
+      lastWeekEvents:
+        typeof parsed.lastWeekEvents === 'number'
+          ? parsed.lastWeekEvents
+          : defaults.lastWeekEvents,
+      newMembers: Array.isArray(parsed.newMembers)
+        ? parsed.newMembers
+        : defaults.newMembers,
+      leftMembers: Array.isArray(parsed.leftMembers)
+        ? parsed.leftMembers
+        : defaults.leftMembers,
+      customEvaluations: parsed.customEvaluations || {},
     };
   } catch (e) {
-    return { leadership: {}, organization: {}, supervision: {} };
+    return defaults;
   }
 }
 
 function saveStats(data) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
+  const payload = {
+    leadership: data.leadership || {},
+    organization: data.organization || {},
+    supervision: data.supervision || {},
+    lastWeekEvents:
+      typeof data.lastWeekEvents === 'number' ? data.lastWeekEvents : 182,
+    newMembers: Array.isArray(data.newMembers) ? data.newMembers : [],
+    leftMembers: Array.isArray(data.leftMembers) ? data.leftMembers : [],
+    customEvaluations: data.customEvaluations || {},
+  };
+  fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2));
 }
 
 function normalizeText(str) {
@@ -387,6 +420,33 @@ function addStat(bucket, displayName, count) {
   bucket[key] = { name: displayName, count };
 }
 
+function sumForPerson(bucket, personName) {
+  let total = 0;
+  for (const item of Object.values(bucket)) {
+    if (isSamePerson(item.name || '', personName)) {
+      total += Number(item.count || 0);
+    }
+  }
+  return total;
+}
+
+function getEvaluationByLeadership(leadershipCount, personName, customEvaluations) {
+  if (customEvaluations && typeof customEvaluations === 'object') {
+    const matchedKey = Object.keys(customEvaluations).find((k) =>
+      isSamePerson(k, personName)
+    );
+    if (matchedKey && customEvaluations[matchedKey]) {
+      return String(customEvaluations[matchedKey]);
+    }
+  }
+
+  const count = Number(leadershipCount || 0);
+  if (count <= 10) return 'ضعيف';
+  if (count <= 15) return 'جيد';
+  if (count <= 20) return 'جيد جداً';
+  return 'ممتاز';
+}
+
 function buildSimpleStatsMessage(stats) {
   const allNames = [];
 
@@ -403,16 +463,6 @@ function buildSimpleStatsMessage(stats) {
   if (allNames.length === 0) {
     return 'لا توجد إحصائيات مسجلة حالياً.';
   }
-
-  const sumForPerson = (bucket, personName) => {
-    let total = 0;
-    for (const item of Object.values(bucket)) {
-      if (isSamePerson(item.name || '', personName)) {
-        total += Number(item.count || 0);
-      }
-    }
-    return total;
-  };
 
   const rows = allNames.map((name, idx) => {
     const lead = sumForPerson(stats.leadership, name);
@@ -433,6 +483,102 @@ function buildSimpleStatsMessage(stats) {
   );
 }
 
+function buildWeeklyAdminReport(stats) {
+  const kurdoLead = sumForPerson(stats.leadership, 'Kurdo ali');
+  const kurdoSup = sumForPerson(stats.supervision, 'Kurdo ali');
+
+  const aboodLead = sumForPerson(stats.leadership, 'Dr Abood');
+  const aboodSup = sumForPerson(stats.supervision, 'Dr Abood');
+  const aboodEval = getEvaluationByLeadership(
+    aboodLead,
+    'Dr Abood',
+    stats.customEvaluations
+  );
+
+  const memberNames = [...ALLOWED_ORGANIZERS];
+  for (const item of Object.values(stats.leadership)) {
+    const isKurdo = matchesAnyName(item.name, KURDO_NAMES);
+    const isAbood = matchesAnyName(item.name, ABOOD_NAMES);
+    if (!isKurdo && !isAbood && !isInList(item.name, memberNames)) {
+      memberNames.push(item.name);
+    }
+  }
+  for (const item of Object.values(stats.organization)) {
+    const isKurdo = matchesAnyName(item.name, KURDO_NAMES);
+    const isAbood = matchesAnyName(item.name, ABOOD_NAMES);
+    if (!isKurdo && !isAbood && !isInList(item.name, memberNames)) {
+      memberNames.push(item.name);
+    }
+  }
+
+  const membersBlocks = memberNames.map((rawMember) => {
+    const lead = sumForPerson(stats.leadership, rawMember);
+    const org = sumForPerson(stats.organization, rawMember);
+    const evalText = getEvaluationByLeadership(
+      lead,
+      rawMember,
+      stats.customEvaluations
+    );
+
+    const displayName = ALLOWED_ORGANIZERS.some((a) => isSamePerson(a, rawMember))
+      ? rawMember
+          .split(' ')
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+          .join(' ')
+      : rawMember;
+
+    return (
+      `${displayName}\n` +
+      `👑 القياده: ${lead}\n` +
+      `🎉 تنظيم: ${org}\n` +
+      `⭐ التقييم: ${evalText}`
+    );
+  });
+
+  const currentWeekEvents = Object.values(stats.leadership).reduce(
+    (acc, item) => acc + Number(item.count || 0),
+    0
+  );
+  const lastWeekEvents = Number(stats.lastWeekEvents ?? 182);
+
+  const newMembersText =
+    Array.isArray(stats.newMembers) && stats.newMembers.length > 0
+      ? stats.newMembers.join('\n')
+      : 'لا يوجد';
+
+  const leftMembersText =
+    Array.isArray(stats.leftMembers) && stats.leftMembers.length > 0
+      ? stats.leftMembers.join('\n')
+      : 'لا يوجد';
+
+  return (
+    `👑التقرير الاداري\n\n` +
+    `Kurdo ali\n` +
+    `👑 القياده: ${kurdoLead}\n` +
+    `🎉 اشراف: ${kurdoSup}\n\n` +
+    `---------------\n` +
+    `ادارة فريق فعاليات\n` +
+    `ـــــــــــــــــــــــــــــ\n\n` +
+    `Dr Abood\n` +
+    `👑 القياده: ${aboodLead}\n` +
+    `🎉 اشراف: ${aboodSup}\n` +
+    `⭐ التقييم: ${aboodEval}\n\n` +
+    `--------------------------------\n\n` +
+    `الاعضاء:\n` +
+    `------------------------\n\n` +
+    `${membersBlocks.join('\n\n')}\n\n` +
+    `اعضاء جدد:\n` +
+    `${newMembersText}\n\n` +
+    `المغادرون\n\n` +
+    `${leftMembersText}\n\n` +
+    `عدد فعاليات هاد الاسبوع:${currentWeekEvents}\n\n` +
+    `عدد فعاليات أسبوع الماضي: ${lastWeekEvents}\n\n` +
+    `🌟 ختام التقرير\n\n` +
+    `ونسعى خلال الفترة المقبلة إلى تطوير الأداء، ورفع مستوى الإنجاز، وتعزيز روح التعاون والعمل الجماعي، بما يحقق المزيد من النجاحات والإنجازات لفريق الفعاليات الطبية.\n\n` +
+    `معًا نحو مزيدٍ من التميز والنجاح.`
+  );
+}
+
 async function safeReply(message, text) {
   try {
     await message.reply(text);
@@ -449,7 +595,15 @@ client.on(Events.MessageCreate, async (message) => {
   try {
     if (message.author.bot) return;
 
-    const cmd = normalizeText(message.content);
+    const rawTrimmed = String(message.content || '').trim();
+    const cmd = normalizeText(rawTrimmed);
+
+    if (cmd.includes('التقرير الاسبوعي')) {
+      const stats = loadStats();
+      const reportText = buildWeeklyAdminReport(stats);
+      await safeReply(message, reportText);
+      return;
+    }
 
     if (cmd.includes('احصائيات') || cmd.includes('احصاءات')) {
       const stats = loadStats();
@@ -459,8 +613,89 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (cmd === '!تصفير' || cmd === 'تصفير') {
-      saveStats({ leadership: {}, organization: {}, supervision: {} });
+      const fresh = getDefaultData();
+      fresh.newMembers = [];
+      fresh.leftMembers = [];
+      fresh.customEvaluations = {};
+      saveStats(fresh);
       await safeReply(message, 'تم تصفير جميع الإحصائيات بنجاح.');
+      return;
+    }
+
+    if (cmd.startsWith('!عضو جديد ') || cmd.startsWith('عضو جديد ')) {
+      const nameVal = cleanName(
+        rawTrimmed.replace(/^!?\s*عضو\s*جديد\s*/iu, '')
+      );
+      if (!nameVal) {
+        await safeReply(message, 'اكتب اسم العضو الجديد بعد الأمر، مثال: `!عضو جديد فلان`');
+        return;
+      }
+      const stats = loadStats();
+      if (!isInList(nameVal, stats.newMembers)) {
+        stats.newMembers.push(nameVal);
+        saveStats(stats);
+      }
+      await safeReply(message, `تمت إضافة (${nameVal}) إلى الأعضاء الجدد.`);
+      return;
+    }
+
+    if (cmd.startsWith('!مغادر ') || cmd.startsWith('مغادر ')) {
+      const nameVal = cleanName(rawTrimmed.replace(/^!?\s*مغادر\s*/iu, ''));
+      if (!nameVal) {
+        await safeReply(message, 'اكتب اسم المغادر بعد الأمر، مثال: `!مغادر فلان`');
+        return;
+      }
+      const stats = loadStats();
+      if (!isInList(nameVal, stats.leftMembers)) {
+        stats.leftMembers.push(nameVal);
+        saveStats(stats);
+      }
+      await safeReply(message, `تمت إضافة (${nameVal}) إلى المغادرين.`);
+      return;
+    }
+
+    if (cmd.startsWith('!تقييم ') || cmd.startsWith('تقييم ')) {
+      const rest = rawTrimmed.replace(/^!?\s*تقييم\s*/iu, '');
+      const parts = rest.split(':');
+      if (parts.length < 2) {
+        await safeReply(
+          message,
+          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
+        );
+        return;
+      }
+      const targetName = cleanName(parts[0]);
+      const evalValue = parts.slice(1).join(':').trim();
+      if (!targetName || !evalValue) {
+        await safeReply(
+          message,
+          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
+        );
+        return;
+      }
+      const stats = loadStats();
+      stats.customEvaluations[normalizeText(targetName)] = evalValue;
+      saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
+      const numMatch = rawTrimmed.match(/\d+/);
+      if (!numMatch) {
+        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 182`');
+        return;
+      }
+      const stats = loadStats();
+      stats.lastWeekEvents = parseInt(numMatch[0], 10);
+      saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
+      );
       return;
     }
 
