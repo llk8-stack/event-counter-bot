@@ -53,7 +53,9 @@ function getDefaultData() {
     lastWeekEvents: 182,
     newMembers: [],
     leftMembers: [],
+    weeklyDeparted: [],
     customEvaluations: {},
+    archives: [],
   };
 }
 
@@ -61,21 +63,34 @@ function normalizeStatsPayload(parsed) {
   const defaults = getDefaultData();
   const src = parsed && typeof parsed === 'object' ? parsed : {};
   return {
-    leadership: src.leadership && typeof src.leadership === 'object' ? src.leadership : {},
+    leadership:
+      src.leadership && typeof src.leadership === 'object' ? src.leadership : {},
     organization:
-      src.organization && typeof src.organization === 'object' ? src.organization : {},
+      src.organization && typeof src.organization === 'object'
+        ? src.organization
+        : {},
     supervision:
-      src.supervision && typeof src.supervision === 'object' ? src.supervision : {},
+      src.supervision && typeof src.supervision === 'object'
+        ? src.supervision
+        : {},
     lastWeekEvents:
       typeof src.lastWeekEvents === 'number'
         ? src.lastWeekEvents
         : defaults.lastWeekEvents,
-    newMembers: Array.isArray(src.newMembers) ? src.newMembers : defaults.newMembers,
-    leftMembers: Array.isArray(src.leftMembers) ? src.leftMembers : defaults.leftMembers,
+    newMembers: Array.isArray(src.newMembers)
+      ? src.newMembers
+      : defaults.newMembers,
+    leftMembers: Array.isArray(src.leftMembers)
+      ? src.leftMembers
+      : defaults.leftMembers,
+    weeklyDeparted: Array.isArray(src.weeklyDeparted)
+      ? src.weeklyDeparted
+      : defaults.weeklyDeparted,
     customEvaluations:
       src.customEvaluations && typeof src.customEvaluations === 'object'
         ? src.customEvaluations
         : {},
+    archives: Array.isArray(src.archives) ? src.archives : defaults.archives,
   };
 }
 
@@ -476,7 +491,9 @@ function validateReport(parsed) {
     const isKurdo = matchesAnyName(sup, KURDO_NAMES);
     const isAbood = matchesAnyName(sup, ABOOD_NAMES);
     if (!isKurdo && !isAbood) {
-      errors.push(`خانة اشراف مخصصة لكوردو أو عبوود فقط، ولا يُسمح بوضع (${sup}).`);
+      errors.push(
+        `خانة اشراف مخصصة لكوردو أو عبوود فقط، ولا يُسمح بوضع (${sup}).`
+      );
       continue;
     }
     if (!isInList(sup, parsed.participantsNames)) {
@@ -529,7 +546,11 @@ function sumForPerson(bucket, personName) {
   return total;
 }
 
-function getEvaluationByLeadership(leadershipCount, personName, customEvaluations) {
+function getEvaluationByLeadership(
+  leadershipCount,
+  personName,
+  customEvaluations
+) {
   if (customEvaluations && typeof customEvaluations === 'object') {
     const matchedKey = Object.keys(customEvaluations).find((k) =>
       isSamePerson(k, personName)
@@ -594,6 +615,10 @@ function buildWeeklyAdminReport(stats) {
     stats.customEvaluations
   );
 
+  const departedList = Array.isArray(stats.weeklyDeparted)
+    ? stats.weeklyDeparted
+    : [];
+
   const memberNames = [...ALLOWED_ORGANIZERS];
 
   if (Array.isArray(stats.newMembers)) {
@@ -603,6 +628,14 @@ function buildWeeklyAdminReport(stats) {
       if (!isKurdo && !isAbood && !isInList(extra, memberNames)) {
         memberNames.push(extra);
       }
+    }
+  }
+
+  for (const dep of departedList) {
+    const isKurdo = matchesAnyName(dep, KURDO_NAMES);
+    const isAbood = matchesAnyName(dep, ABOOD_NAMES);
+    if (!isKurdo && !isAbood && !isInList(dep, memberNames)) {
+      memberNames.push(dep);
     }
   }
 
@@ -624,11 +657,20 @@ function buildWeeklyAdminReport(stats) {
   const membersBlocks = memberNames.map((rawMember) => {
     const lead = sumForPerson(stats.leadership, rawMember);
     const org = sumForPerson(stats.organization, rawMember);
-    const evalText = getEvaluationByLeadership(
+
+    let evalText = getEvaluationByLeadership(
       lead,
       rawMember,
       stats.customEvaluations
     );
+    const hasCustom =
+      stats.customEvaluations &&
+      Object.keys(stats.customEvaluations).some(
+        (k) => isSamePerson(k, rawMember) && stats.customEvaluations[k]
+      );
+    if (!hasCustom && isInList(rawMember, departedList)) {
+      evalText = 'غادر';
+    }
 
     const displayName = ALLOWED_ORGANIZERS.some((a) => isSamePerson(a, rawMember))
       ? rawMember
@@ -657,7 +699,9 @@ function buildWeeklyAdminReport(stats) {
       : 'لا يوجد';
 
   const leftMembersText =
-    Array.isArray(stats.leftMembers) && stats.leftMembers.length > 0
+    departedList.length > 0
+      ? departedList.join('\n')
+      : Array.isArray(stats.leftMembers) && stats.leftMembers.length > 0
       ? stats.leftMembers.join('\n')
       : 'لا يوجد';
 
@@ -687,6 +731,31 @@ function buildWeeklyAdminReport(stats) {
     `ونسعى خلال الفترة المقبلة إلى تطوير الأداء، ورفع مستوى الإنجاز، وتعزيز روح التعاون والعمل الجماعي، بما يحقق المزيد من النجاحات والإنجازات لفريق الفعاليات الطبية.\n\n` +
     `معًا نحو مزيدٍ من التميز والنجاح.`
   );
+}
+
+function createArchiveEntry(stats) {
+  const currentWeekEvents = Object.values(stats.leadership).reduce(
+    (acc, item) => acc + Number(item.count || 0),
+    0
+  );
+
+  return {
+    archivedAt: new Date().toISOString(),
+    weekEvents: currentWeekEvents,
+    lastWeekEvents: Number(stats.lastWeekEvents ?? 182),
+    leadership: stats.leadership || {},
+    organization: stats.organization || {},
+    supervision: stats.supervision || {},
+    newMembers: Array.isArray(stats.newMembers) ? [...stats.newMembers] : [],
+    departedMembers: Array.isArray(stats.weeklyDeparted)
+      ? [...stats.weeklyDeparted]
+      : [],
+    customEvaluations:
+      stats.customEvaluations && typeof stats.customEvaluations === 'object'
+        ? { ...stats.customEvaluations }
+        : {},
+    reportText: buildWeeklyAdminReport(stats),
+  };
 }
 
 async function safeReply(message, text) {
@@ -726,11 +795,75 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
 
+    if (cmd === '!الارشيف' || cmd === 'الارشيف' || cmd === '!ارشيف') {
+      if (!isOwner) return;
+      const stats = await loadStats();
+      const list = Array.isArray(stats.archives) ? stats.archives : [];
+      if (list.length === 0) {
+        await safeReply(message, 'لا توجد أسابيع محفوظة في الأرشيف حالياً.');
+        return;
+      }
+
+      const lines = list.slice(-10).map((entry, idx) => {
+        const num = idx + 1;
+        const dateStr = String(entry.archivedAt || '').slice(0, 10);
+        const evCount = Number(entry.weekEvents || 0);
+        const depCount = Array.isArray(entry.departedMembers)
+          ? entry.departedMembers.length
+          : 0;
+        return `${num}. أسبوع (${dateStr}) | فعاليات القيادة: ${evCount} | مغادرون: ${depCount}`;
+      });
+
+      await safeReply(
+        message,
+        `الأرشيف المحفوظ (آخر ${lines.length}):\n\n` + lines.join('\n')
+      );
+      return;
+    }
+
+    if (
+      cmd === '!ارشفه' ||
+      cmd === 'ارشفه' ||
+      cmd === '!اسبوع جديد' ||
+      cmd === 'اسبوع جديد'
+    ) {
+      if (!isOwner) return;
+      const stats = await loadStats();
+      const entry = createArchiveEntry(stats);
+      const updatedArchives = Array.isArray(stats.archives)
+        ? [...stats.archives, entry]
+        : [entry];
+
+      const nextData = {
+        leadership: {},
+        organization: {},
+        supervision: {},
+        lastWeekEvents: entry.weekEvents,
+        newMembers: [],
+        leftMembers: [],
+        weeklyDeparted: [],
+        customEvaluations: {},
+        archives: updatedArchives,
+      };
+
+      await saveStats(nextData);
+      await safeReply(
+        message,
+        `تمت أرشفة الأسبوع (${entry.weekEvents} فعالية) وبدء أسبوع جديد مع إزالة المغادرين وتحديث عدد فعاليات الأسبوع الماضي إلى (${entry.weekEvents}).`
+      );
+      return;
+    }
+
     if (cmd === '!تصفير' || cmd === 'تصفير') {
       if (!isOwner) return;
+      const current = await loadStats();
       const fresh = getDefaultData();
+      fresh.archives = Array.isArray(current.archives) ? current.archives : [];
       await saveStats(fresh);
-      await safeReply(message, 'تم تصفير جميع الإحصائيات بنجاح.');
+      await safeReply(
+        message,
+        'تم تصفير بيانات الأسبوع الحالي وإزالة المغادرين مع الإبقاء على الأرشيف.'
+      );
       return;
     }
 
@@ -769,11 +902,24 @@ client.on(Events.MessageCreate, async (message) => {
         return;
       }
       const stats = await loadStats();
+      if (!isInList(nameVal, stats.weeklyDeparted)) {
+        stats.weeklyDeparted.push(nameVal);
+      }
       if (!isInList(nameVal, stats.leftMembers)) {
         stats.leftMembers.push(nameVal);
-        await saveStats(stats);
       }
-      await safeReply(message, `تمت إضافة (${nameVal}) إلى المغادرين.`);
+      const evalKey = normalizeText(nameVal);
+      const existingEvalKey = Object.keys(stats.customEvaluations).find((k) =>
+        isSamePerson(k, nameVal)
+      );
+      if (!existingEvalKey) {
+        stats.customEvaluations[evalKey] = 'غادر';
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تسجيل (${nameVal}) كمغادر لهذا الأسبوع؛ ستُحسب فعالياته ويظهر بتقييم (غادر) هذا الأسبوع ثم يُزال في الأسبوع الجديد.`
+      );
       return;
     }
 
@@ -799,6 +945,12 @@ client.on(Events.MessageCreate, async (message) => {
       }
       const stats = await loadStats();
       stats.customEvaluations[normalizeText(targetName)] = evalValue;
+      if (
+        normalizeText(evalValue).includes('غادر') &&
+        !isInList(targetName, stats.weeklyDeparted)
+      ) {
+        stats.weeklyDeparted.push(targetName);
+      }
       await saveStats(stats);
       await safeReply(
         message,
