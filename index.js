@@ -45,8 +45,8 @@ function getDefaultData() {
     organization: {},
     supervision: {},
     lastWeekEvents: 182,
-    newMembers: ['Mr Yeslm'],
-    leftMembers: ['Jahan Fawzi'],
+    newMembers: [],
+    leftMembers: [],
     customEvaluations: {},
   };
 }
@@ -496,6 +496,17 @@ function buildWeeklyAdminReport(stats) {
   );
 
   const memberNames = [...ALLOWED_ORGANIZERS];
+
+  if (Array.isArray(stats.newMembers)) {
+    for (const extra of stats.newMembers) {
+      const isKurdo = matchesAnyName(extra, KURDO_NAMES);
+      const isAbood = matchesAnyName(extra, ABOOD_NAMES);
+      if (!isKurdo && !isAbood && !isInList(extra, memberNames)) {
+        memberNames.push(extra);
+      }
+    }
+  }
+
   for (const item of Object.values(stats.leadership)) {
     const isKurdo = matchesAnyName(item.name, KURDO_NAMES);
     const isAbood = matchesAnyName(item.name, ABOOD_NAMES);
@@ -614,9 +625,6 @@ client.on(Events.MessageCreate, async (message) => {
 
     if (cmd === '!تصفير' || cmd === 'تصفير') {
       const fresh = getDefaultData();
-      fresh.newMembers = [];
-      fresh.leftMembers = [];
-      fresh.customEvaluations = {};
       saveStats(fresh);
       await safeReply(message, 'تم تصفير جميع الإحصائيات بنجاح.');
       return;
@@ -627,7 +635,10 @@ client.on(Events.MessageCreate, async (message) => {
         rawTrimmed.replace(/^!?\s*عضو\s*جديد\s*/iu, '')
       );
       if (!nameVal) {
-        await safeReply(message, 'اكتب اسم العضو الجديد بعد الأمر، مثال: `!عضو جديد فلان`');
+        await safeReply(
+          message,
+          'اكتب اسم العضو الجديد بعد الأمر، مثال: `!عضو جديد فلان`'
+        );
         return;
       }
       const stats = loadStats();
@@ -635,14 +646,20 @@ client.on(Events.MessageCreate, async (message) => {
         stats.newMembers.push(nameVal);
         saveStats(stats);
       }
-      await safeReply(message, `تمت إضافة (${nameVal}) إلى الأعضاء الجدد.`);
+      await safeReply(
+        message,
+        `تمت إضافة (${nameVal}) إلى الأعضاء الجدد وإعطاؤه خانة كاملة ضمن الأعضاء.`
+      );
       return;
     }
 
     if (cmd.startsWith('!مغادر ') || cmd.startsWith('مغادر ')) {
       const nameVal = cleanName(rawTrimmed.replace(/^!?\s*مغادر\s*/iu, ''));
       if (!nameVal) {
-        await safeReply(message, 'اكتب اسم المغادر بعد الأمر، مثال: `!مغادر فلان`');
+        await safeReply(
+          message,
+          'اكتب اسم المغادر بعد الأمر، مثال: `!مغادر فلان`'
+        );
         return;
       }
       const stats = loadStats();
