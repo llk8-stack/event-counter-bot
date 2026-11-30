@@ -22,6 +22,7 @@ const ALLOWED_ORGANIZERS = [
   'queen haifa',
   'wolf ekab',
   'dr abdullah',
+  'doctor abdullah',
   'kenano kenan',
   'dana bandar',
   'jahan fawzi',
@@ -214,6 +215,8 @@ function normalizeText(str) {
     .replace(/<@!?(\d+)>/g, '$1')
     .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
     .toLowerCase()
+    .replace(/\bdr\b/g, 'doctor')
+    .replace(/\byip\b/g, 'vip')
     .replace(/[أإآا]/g, 'ا')
     .replace(/[ةه]/g, 'ه')
     .replace(/ى/g, 'ي')
@@ -268,9 +271,30 @@ function matchesAnyName(person, nameList) {
   return nameList.some((n) => isSamePerson(person, n));
 }
 
+function extractKnownNamesFromText(rawText) {
+  const found = [];
+  const candidates = [...ALLOWED_ORGANIZERS, ...KURDO_NAMES, ...ABOOD_NAMES];
+  const nText = normalizeText(rawText);
+  if (!nText) return found;
+
+  for (const cand of candidates) {
+    const nCand = normalizeText(cand);
+    if (!nCand) continue;
+    const escaped = nCand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(^|\\s)${escaped}(?=\\s|$)`, 'u');
+    if (regex.test(nText) && !isInList(cand, found)) {
+      found.push(cand);
+    }
+  }
+  return found;
+}
+
 function splitPeople(rawValue) {
   if (!rawValue) return [];
-  return String(rawValue)
+  const rawStr = String(rawValue).trim();
+  if (!rawStr) return [];
+
+  const parts = rawStr
     .split(/[,،+|&/\n]+/u)
     .map((p) => cleanName(p))
     .filter(
@@ -289,6 +313,28 @@ function splitPeople(rawValue) {
           'none',
         ].includes(normalizeText(p))
     );
+
+  const result = [];
+  for (const part of parts) {
+    const knownInPart = extractKnownNamesFromText(part);
+    if (knownInPart.length > 1) {
+      for (const kName of knownInPart) {
+        if (!isInList(kName, result)) result.push(kName);
+      }
+    } else if (!isInList(part, result)) {
+      result.push(part);
+    }
+  }
+  return result;
+}
+
+function extractFieldValue(line, keywordRegex) {
+  const str = String(line || '').trim();
+  if (str.includes(':')) {
+    return str.split(':').slice(1).join(':').trim();
+  }
+  const nLine = normalizeText(str);
+  return nLine.replace(keywordRegex, '').trim();
 }
 
 function isEventNameLine(line) {
@@ -296,9 +342,47 @@ function isEventNameLine(line) {
   return n.includes('اسم فعاليه') || n.startsWith('فعاليه');
 }
 
+function isDateLine(line) {
+  const n = normalizeText(line);
+  return n.startsWith('تاريخ') || n.includes('تاريخ');
+}
+
+function isParticipantsCountLine(line) {
+  const n = normalizeText(line);
+  return n.includes('عدد مشاركين');
+}
+
+function isLeadershipLine(line) {
+  const n = normalizeText(line);
+  return n.startsWith('قياده') || n.includes('قياده');
+}
+
+function isOrganizationLine(line) {
+  const n = normalizeText(line);
+  return n.startsWith('تنظيم') || n.includes('تنظيم');
+}
+
+function isSupervisionLine(line) {
+  const n = normalizeText(line);
+  return n.startsWith('اشراف') || n.includes('اشراف');
+}
+
 function isParticipantsHeader(line) {
   const n = normalizeText(line);
   return n.includes('اسماء المشاركين') || n.includes('اسم المشاركين');
+}
+
+function isAnyKnownSectionLine(line) {
+  return (
+    isEventNameLine(line) ||
+    isDateLine(line) ||
+    isParticipantsCountLine(line) ||
+    isLeadershipLine(line) ||
+    isOrganizationLine(line) ||
+    isSupervisionLine(line) ||
+    isParticipantsHeader(line) ||
+    String(line || '').trim().startsWith('@')
+  );
 }
 
 function parseReport(content) {
@@ -314,59 +398,84 @@ function parseReport(content) {
   let rawOrganizersList = [];
   let rawSupervisionList = [];
   let participantsNames = [];
-  let readingParticipantsSection = false;
+
+  let activeSection = null; // 'events' | 'leader' | 'org' | 'sup' | 'participants'
 
   for (const line of lines) {
-    const nLine = normalizeText(line);
-
     if (isParticipantsHeader(line)) {
-      readingParticipantsSection = true;
-      const afterColon = line.split(':').slice(1).join(':').trim();
+      activeSection = 'participants';
+      const afterColon = line.includes(':')
+        ? line.split(':').slice(1).join(':').trim()
+        : '';
       if (afterColon) {
         participantsNames.push(...splitPeople(afterColon));
       }
       continue;
     }
 
-    if (readingParticipantsSection) {
-      if (
-        isEventNameLine(line) ||
-        nLine.includes('تاريخ') ||
-        nLine.includes('عدد مشاركين') ||
-        nLine.includes('قياده') ||
-        nLine.includes('تنظيم') ||
-        nLine.includes('اشراف') ||
-        line.startsWith('@')
-      ) {
-        readingParticipantsSection = false;
-      } else {
-        const cleaned = cleanName(line);
-        if (cleaned) participantsNames.push(cleaned);
-        continue;
-      }
+    if (isEventNameLine(line)) {
+      activeSection = 'events';
+      const rawEvents = extractFieldValue(
+        line,
+        /^(?:اسم\s*فعاليه|فعاليه)\s*/iu
+      );
+      eventsList.push(...extractEventsList(rawEvents));
+      continue;
     }
 
-    if (isEventNameLine(line)) {
-      const rawEvents = line.includes(':')
-        ? line.split(':').slice(1).join(':').trim()
-        : nLine.replace(/^اسم\s*فعاليه\s*|^فعاليه\s*/, '').trim();
-      eventsList = extractEventsList(rawEvents);
-    } else if (nLine.includes('تاريخ')) {
-      dateValue = line.split(':').slice(1).join(':').trim() || null;
-    } else if (nLine.includes('عدد مشاركين')) {
+    if (isDateLine(line)) {
+      activeSection = null;
+      const val = extractFieldValue(line, /^تاريخ\s*/iu);
+      if (val) dateValue = val;
+      continue;
+    }
+
+    if (isParticipantsCountLine(line)) {
+      activeSection = null;
       const numMatch = line.match(/\d+/);
       if (numMatch) {
         declaredParticipantsCount = parseInt(numMatch[0], 10);
       }
-    } else if (nLine.includes('قياده')) {
-      const rawLeader = line.split(':').slice(1).join(':').trim();
-      leadershipList = splitPeople(rawLeader);
-    } else if (nLine.includes('تنظيم')) {
-      const rawOrg = line.split(':').slice(1).join(':').trim();
-      rawOrganizersList = splitPeople(rawOrg);
-    } else if (nLine.includes('اشراف')) {
-      const rawSup = line.split(':').slice(1).join(':').trim();
-      rawSupervisionList = splitPeople(rawSup);
+      continue;
+    }
+
+    if (isLeadershipLine(line)) {
+      activeSection = 'leader';
+      const rawLeader = extractFieldValue(line, /^قياده\s*/iu);
+      leadershipList.push(...splitPeople(rawLeader));
+      continue;
+    }
+
+    if (isOrganizationLine(line)) {
+      activeSection = 'org';
+      const rawOrg = extractFieldValue(line, /^تنظيم\s*/iu);
+      rawOrganizersList.push(...splitPeople(rawOrg));
+      continue;
+    }
+
+    if (isSupervisionLine(line)) {
+      activeSection = 'sup';
+      const rawSup = extractFieldValue(line, /^اشراف\s*/iu);
+      rawSupervisionList.push(...splitPeople(rawSup));
+      continue;
+    }
+
+    if (isAnyKnownSectionLine(line)) {
+      activeSection = null;
+      continue;
+    }
+
+    if (activeSection === 'events') {
+      eventsList.push(...extractEventsList(line));
+    } else if (activeSection === 'leader') {
+      leadershipList.push(...splitPeople(line));
+    } else if (activeSection === 'org') {
+      rawOrganizersList.push(...splitPeople(line));
+    } else if (activeSection === 'sup') {
+      rawSupervisionList.push(...splitPeople(line));
+    } else if (activeSection === 'participants') {
+      const cleaned = cleanName(line);
+      if (cleaned) participantsNames.push(cleaned);
     }
   }
 
@@ -397,13 +506,15 @@ function parseReport(content) {
     }
   }
 
-  const baseOrganizers = rawOrganizersList.filter((org) => {
-    if (isInList(org, leadershipList)) return false;
-    if (isInList(org, supervisionList)) return false;
-    return ALLOWED_ORGANIZERS.some((allowed) => isSamePerson(org, allowed));
-  });
+  const organizersList = [];
+  for (const org of rawOrganizersList) {
+    if (isInList(org, leadershipList)) continue;
+    if (isInList(org, supervisionList)) continue;
+    if (!isInList(org, organizersList)) {
+      organizersList.push(org);
+    }
+  }
 
-  const organizersList = [...baseOrganizers];
   for (const extraOrg of extraOrganizersFromAbood) {
     if (!isInList(extraOrg, organizersList)) {
       organizersList.push(extraOrg);
@@ -619,7 +730,10 @@ function buildWeeklyAdminReport(stats) {
     ? stats.weeklyDeparted
     : [];
 
-  const memberNames = [...ALLOWED_ORGANIZERS];
+  const baseDisplayMembers = ALLOWED_ORGANIZERS.filter(
+    (n) => normalizeText(n) !== 'doctor abdullah'
+  );
+  const memberNames = [...baseDisplayMembers];
 
   if (Array.isArray(stats.newMembers)) {
     for (const extra of stats.newMembers) {
