@@ -1,10 +1,15 @@
 const { Client, GatewayIntentBits, Events } = require('discord.js');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 
 const TOKEN = process.env.DISCORD_TOKEN || 'ضع_توكن_البوت_هنا';
 const FORUM_CHANNEL_ID = process.env.FORUM_CHANNEL_ID || '1576403878126026828';
 const OWNER_ID = process.env.OWNER_ID || '1310352634485670009';
+const FIREBASE_DB_URL = (
+  process.env.FIREBASE_DB_URL ||
+  'https://event-counter-db-default-rtdb.firebaseio.com'
+).replace(/\/+$/, '');
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
@@ -52,48 +57,141 @@ function getDefaultData() {
   };
 }
 
-function loadStats() {
+function normalizeStatsPayload(parsed) {
   const defaults = getDefaultData();
+  const src = parsed && typeof parsed === 'object' ? parsed : {};
+  return {
+    leadership: src.leadership && typeof src.leadership === 'object' ? src.leadership : {},
+    organization:
+      src.organization && typeof src.organization === 'object' ? src.organization : {},
+    supervision:
+      src.supervision && typeof src.supervision === 'object' ? src.supervision : {},
+    lastWeekEvents:
+      typeof src.lastWeekEvents === 'number'
+        ? src.lastWeekEvents
+        : defaults.lastWeekEvents,
+    newMembers: Array.isArray(src.newMembers) ? src.newMembers : defaults.newMembers,
+    leftMembers: Array.isArray(src.leftMembers) ? src.leftMembers : defaults.leftMembers,
+    customEvaluations:
+      src.customEvaluations && typeof src.customEvaluations === 'object'
+        ? src.customEvaluations
+        : {},
+  };
+}
+
+let cachedStats = null;
+
+function writeLocalBackup(payload) {
   try {
-    if (!fs.existsSync(DATA_FILE)) {
-      fs.writeFileSync(DATA_FILE, JSON.stringify(defaults, null, 2));
-      return defaults;
-    }
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw || '{}');
-    return {
-      leadership: parsed.leadership || {},
-      organization: parsed.organization || {},
-      supervision: parsed.supervision || {},
-      lastWeekEvents:
-        typeof parsed.lastWeekEvents === 'number'
-          ? parsed.lastWeekEvents
-          : defaults.lastWeekEvents,
-      newMembers: Array.isArray(parsed.newMembers)
-        ? parsed.newMembers
-        : defaults.newMembers,
-      leftMembers: Array.isArray(parsed.leftMembers)
-        ? parsed.leftMembers
-        : defaults.leftMembers,
-      customEvaluations: parsed.customEvaluations || {},
-    };
+    fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2));
   } catch (e) {
-    return defaults;
+    // تجاهل أخطاء الكتابة المحلية المؤقتة
   }
 }
 
-function saveStats(data) {
-  const payload = {
-    leadership: data.leadership || {},
-    organization: data.organization || {},
-    supervision: data.supervision || {},
-    lastWeekEvents:
-      typeof data.lastWeekEvents === 'number' ? data.lastWeekEvents : 182,
-    newMembers: Array.isArray(data.newMembers) ? data.newMembers : [],
-    leftMembers: Array.isArray(data.leftMembers) ? data.leftMembers : [],
-    customEvaluations: data.customEvaluations || {},
-  };
-  fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2));
+function readLocalBackup() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, 'utf8');
+      return normalizeStatsPayload(JSON.parse(raw || '{}'));
+    }
+  } catch (e) {
+    // تجاهل أخطاء القراءة المحلية
+  }
+  return getDefaultData();
+}
+
+function firebaseRequest(method, bodyObj = null) {
+  return new Promise((resolve, reject) => {
+    if (!FIREBASE_DB_URL) {
+      return reject(new Error('FIREBASE_DB_URL is not configured'));
+    }
+
+    const endpoint = new URL(`${FIREBASE_DB_URL}/botStats.json`);
+    const payloadStr = bodyObj !== null ? JSON.stringify(bodyObj) : null;
+
+    const options = {
+      hostname: endpoint.hostname,
+      port: endpoint.port || 443,
+      path: `${endpoint.pathname}${endpoint.search}`,
+      method,
+      headers: {
+        Accept: 'application/json',
+      },
+    };
+
+    if (payloadStr !== null) {
+      options.headers['Content-Type'] = 'application/json; charset=utf-8';
+      options.headers['Content-Length'] = Buffer.byteLength(payloadStr, 'utf8');
+    }
+
+    const req = https.request(options, (res) => {
+      let data = '';
+      res.on('data', (chunk) => {
+        data += chunk;
+      });
+      res.on('end', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          return reject(
+            new Error(`Firebase HTTP ${res.statusCode}: ${data}`)
+          );
+        }
+        try {
+          resolve(data ? JSON.parse(data) : null);
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+
+    req.on('error', reject);
+    if (payloadStr !== null) {
+      req.write(payloadStr);
+    }
+    req.end();
+  });
+}
+
+async function loadStats() {
+  if (cachedStats) {
+    try {
+      const remote = await firebaseRequest('GET');
+      if (remote && typeof remote === 'object') {
+        cachedStats = normalizeStatsPayload(remote);
+        writeLocalBackup(cachedStats);
+      }
+      return cachedStats;
+    } catch (e) {
+      return cachedStats;
+    }
+  }
+
+  try {
+    const remote = await firebaseRequest('GET');
+    if (remote && typeof remote === 'object') {
+      cachedStats = normalizeStatsPayload(remote);
+      writeLocalBackup(cachedStats);
+      return cachedStats;
+    }
+    const local = readLocalBackup();
+    cachedStats = local;
+    await firebaseRequest('PUT', local).catch(() => {});
+    return cachedStats;
+  } catch (e) {
+    cachedStats = readLocalBackup();
+    return cachedStats;
+  }
+}
+
+async function saveStats(data) {
+  const payload = normalizeStatsPayload(data);
+  cachedStats = payload;
+  writeLocalBackup(payload);
+  try {
+    await firebaseRequest('PUT', payload);
+  } catch (e) {
+    console.error('Firebase save error:', e.message);
+  }
 }
 
 function normalizeText(str) {
@@ -599,8 +697,9 @@ async function safeReply(message, text) {
   }
 }
 
-client.once(Events.ClientReady, (c) => {
+client.once(Events.ClientReady, async (c) => {
   console.log('Bot online:', c.user.tag);
+  await loadStats();
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -611,10 +710,9 @@ client.on(Events.MessageCreate, async (message) => {
     const cmd = normalizeText(rawTrimmed);
     const isOwner = message.author.id === OWNER_ID;
 
-    // --- الأوامر الإدارية والإحصائية (محصورة بصاحب البوت فقط) ---
     if (cmd.includes('التقرير الاسبوعي')) {
       if (!isOwner) return;
-      const stats = loadStats();
+      const stats = await loadStats();
       const reportText = buildWeeklyAdminReport(stats);
       await safeReply(message, reportText);
       return;
@@ -622,7 +720,7 @@ client.on(Events.MessageCreate, async (message) => {
 
     if (cmd.includes('احصائيات') || cmd.includes('احصاءات')) {
       if (!isOwner) return;
-      const stats = loadStats();
+      const stats = await loadStats();
       const msgText = buildSimpleStatsMessage(stats);
       await safeReply(message, msgText);
       return;
@@ -631,7 +729,7 @@ client.on(Events.MessageCreate, async (message) => {
     if (cmd === '!تصفير' || cmd === 'تصفير') {
       if (!isOwner) return;
       const fresh = getDefaultData();
-      saveStats(fresh);
+      await saveStats(fresh);
       await safeReply(message, 'تم تصفير جميع الإحصائيات بنجاح.');
       return;
     }
@@ -648,10 +746,10 @@ client.on(Events.MessageCreate, async (message) => {
         );
         return;
       }
-      const stats = loadStats();
+      const stats = await loadStats();
       if (!isInList(nameVal, stats.newMembers)) {
         stats.newMembers.push(nameVal);
-        saveStats(stats);
+        await saveStats(stats);
       }
       await safeReply(
         message,
@@ -670,10 +768,10 @@ client.on(Events.MessageCreate, async (message) => {
         );
         return;
       }
-      const stats = loadStats();
+      const stats = await loadStats();
       if (!isInList(nameVal, stats.leftMembers)) {
         stats.leftMembers.push(nameVal);
-        saveStats(stats);
+        await saveStats(stats);
       }
       await safeReply(message, `تمت إضافة (${nameVal}) إلى المغادرين.`);
       return;
@@ -699,9 +797,9 @@ client.on(Events.MessageCreate, async (message) => {
         );
         return;
       }
-      const stats = loadStats();
+      const stats = await loadStats();
       stats.customEvaluations[normalizeText(targetName)] = evalValue;
-      saveStats(stats);
+      await saveStats(stats);
       await safeReply(
         message,
         `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
@@ -716,9 +814,9 @@ client.on(Events.MessageCreate, async (message) => {
         await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 182`');
         return;
       }
-      const stats = loadStats();
+      const stats = await loadStats();
       stats.lastWeekEvents = parseInt(numMatch[0], 10);
-      saveStats(stats);
+      await saveStats(stats);
       await safeReply(
         message,
         `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
@@ -726,7 +824,6 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
 
-    // --- فحص واعتماد التقارير في الفورم (متاح للجميع) ---
     const isTargetForum =
       !FORUM_CHANNEL_ID ||
       message.channel.id === FORUM_CHANNEL_ID ||
@@ -754,7 +851,7 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
 
-    const stats = loadStats();
+    const stats = await loadStats();
 
     for (const leader of parsed.leadershipList) {
       addStat(stats.leadership, leader, parsed.eventsCount);
@@ -766,7 +863,7 @@ client.on(Events.MessageCreate, async (message) => {
       addStat(stats.supervision, supervisor, parsed.eventsCount);
     }
 
-    saveStats(stats);
+    await saveStats(stats);
 
     await message.react('✅').catch(() => {});
     let replyText =
