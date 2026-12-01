@@ -57,6 +57,24 @@ const KNOWN_EVENT_LABELS = [
   { key: 'نار وثلج', label: '🔥❄️ نار وثلج' },
 ];
 
+const PROTECTED_WAW_EVENTS = [
+  {
+    regex: /سؤال\s*(?:و|-)?\s*جواب|سوال\s*(?:و|-)?\s*جواب/gu,
+    token: '__COMPOUND_QNA__',
+    restored: 'سؤال وجواب',
+  },
+  {
+    regex: /حجر\s*(?:و|-)?\s*ورقة?\s*(?:و|-)?\s*مقص/gu,
+    token: '__COMPOUND_RPS__',
+    restored: 'حجر - ورقة - مقص',
+  },
+  {
+    regex: /نار\s*(?:و|-)?\s*ثلج/gu,
+    token: '__COMPOUND_FIREICE__',
+    restored: 'نار وثلج',
+  },
+];
+
 const KNOWN_EVENT_PATTERNS = [
   'تيزر جماعي',
   'تيزر 1v1',
@@ -72,10 +90,15 @@ const KNOWN_EVENT_PATTERNS = [
   'جاسوس',
   'حجر - ورقة - مقص',
   'سؤال وجواب',
+  'سؤال و جواب',
+  'سوال وجواب',
   'الكرسي',
   'كرسي',
   'المصارعة',
   'مصارعة',
+  'ملاكمة',
+  'ملاكمه',
+  'جاوب غلط',
   'احزر الرقم',
   'احزر',
   'حماية القائد',
@@ -327,8 +350,25 @@ function cleanName(str) {
     .trim();
 }
 
+function protectCompoundEventNames(text) {
+  let out = String(text || '');
+  for (const item of PROTECTED_WAW_EVENTS) {
+    out = out.replace(item.regex, item.token);
+  }
+  return out;
+}
+
+function restoreCompoundEventNames(text) {
+  let out = String(text || '');
+  for (const item of PROTECTED_WAW_EVENTS) {
+    out = out.replace(new RegExp(item.token, 'g'), item.restored);
+  }
+  return out;
+}
+
 function canonicalEventName(rawEvent) {
-  const n = normalizeText(rawEvent)
+  const restoredRaw = restoreCompoundEventNames(rawEvent);
+  const n = normalizeText(restoredRaw)
     .replace(/^(?:اسم\s*(?:ال)?فعاليه|(?:ال)?فعاليه)\s*/iu, '')
     .trim();
 
@@ -349,11 +389,7 @@ function canonicalEventName(rawEvent) {
     return 'الطلقة المحظورة';
   }
   if (n.includes('الجاسوس') || n === 'جاسوس') return 'الجاسوس';
-  if (
-    n.includes('حجر') &&
-    n.includes('ورقه') &&
-    n.includes('مقص')
-  ) {
+  if (n.includes('حجر') && n.includes('ورقه') && n.includes('مقص')) {
     return 'حجر - ورقة - مقص';
   }
   if (n.includes('سوال وجواب') || n.includes('سؤال وجواب')) {
@@ -366,7 +402,12 @@ function canonicalEventName(rawEvent) {
   if (n.includes('الاستيلاء') || n.includes('استيلاء')) return 'الاستيلاء';
   if (n.includes('نظره اولي') || n.includes('نظره اولى')) return 'نظرة أولى';
   if (n.includes('رده فعل')) return 'ردة فعل سريع';
-  if (n.includes('الحظ') || n.includes('حضك') || n.includes('حظك') || n === 'حظ') {
+  if (
+    n.includes('الحظ') ||
+    n.includes('حضك') ||
+    n.includes('حظك') ||
+    n === 'حظ'
+  ) {
     return 'الحظ';
   }
   if (n === 'ارقام' || n.includes('ارقام')) return 'أرقام';
@@ -378,12 +419,19 @@ function canonicalEventName(rawEvent) {
   if (n.includes('بدل مكانك')) return 'بدل مكانك';
   if (n.includes('نار وثلج')) return 'نار وثلج';
 
-  return cleanName(rawEvent);
+  return cleanName(restoredRaw);
 }
 
 function splitGluedKnownEvents(segment) {
-  const cleaned = cleanName(segment);
+  const restored = restoreCompoundEventNames(segment);
+  const cleaned = cleanName(restored);
   if (!cleaned) return [];
+
+  if (
+    /سؤال\s*(?:و|-)?\s*جواب|سوال\s*(?:و|-)?\s*جواب/iu.test(cleaned)
+  ) {
+    return [cleaned];
+  }
 
   const nSegment = normalizeText(cleaned);
   if (!nSegment) return [];
@@ -393,7 +441,7 @@ function splitGluedKnownEvents(segment) {
     (a, b) => normalizeText(b).length - normalizeText(a).length
   );
 
-  let working = ` ${nSegment} `;
+  const working = ` ${nSegment} `;
   for (const pat of sortedPatterns) {
     const nPat = normalizeText(pat);
     if (!nPat) continue;
@@ -425,9 +473,11 @@ function extractEventsList(rawEventsText) {
   const cleanedRaw = String(rawEventsText || '').trim();
   if (!cleanedRaw) return [];
 
-  const initialParts = cleanedRaw
+  const protectedText = protectCompoundEventNames(cleanedRaw);
+
+  const initialParts = protectedText
     .split(/\s*(?:\+|[-–—]+|[،,;؛'’]+|\s+و\s+)\s*/u)
-    .map((part) => cleanName(part))
+    .map((part) => restoreCompoundEventNames(cleanName(part)))
     .filter((part) => {
       if (!part) return false;
       const n = normalizeText(part);
@@ -938,7 +988,12 @@ function adjustEventCount(eventCountsBucket, rawEventName, delta) {
   );
 }
 
-function applyParsedReportToStats(stats, parsed, reportMessageId, botReplyMessageId = null) {
+function applyParsedReportToStats(
+  stats,
+  parsed,
+  reportMessageId,
+  botReplyMessageId = null
+) {
   for (const leader of parsed.leadershipList) {
     adjustStat(stats.leadership, leader, parsed.eventsCount);
   }
@@ -1682,22 +1737,4 @@ client.on(Events.MessageCreate, async (message) => {
 
     const stats = await loadStats();
     await message.react('✅').catch(() => {});
-    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
-    applyParsedReportToStats(
-      stats,
-      parsed,
-      message.id,
-      sentReply ? sentReply.id : null
-    );
-    await saveStats(stats);
-  } catch (err) {
-    console.error('Message handler error:', err);
-  }
-});
-
-if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
-  console.error('DISCORD_TOKEN missing.');
-  process.exit(1);
-}
-
-client.login(TOKEN);
+    c
