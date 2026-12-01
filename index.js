@@ -1737,4 +1737,22 @@ client.on(Events.MessageCreate, async (message) => {
 
     const stats = await loadStats();
     await message.react('✅').catch(() => {});
-    c
+    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
+    applyParsedReportToStats(
+      stats,
+      parsed,
+      message.id,
+      sentReply ? sentReply.id : null
+    );
+    await saveStats(stats);
+  } catch (err) {
+    console.error('Message handler error:', err);
+  }
+});
+
+if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
+  console.error('DISCORD_TOKEN missing.');
+  process.exit(1);
+}
+
+client.login(TOKEN);
