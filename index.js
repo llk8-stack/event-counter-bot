@@ -57,6 +57,51 @@ const KNOWN_EVENT_LABELS = [
   { key: 'نار وثلج', label: '🔥❄️ نار وثلج' },
 ];
 
+const KNOWN_EVENT_PATTERNS = [
+  'تيزر جماعي',
+  'تيزر 1v1',
+  'تيزر 2v2',
+  'فايت تيزر',
+  'تيزر',
+  'دق الباب',
+  'سباق',
+  'شد الحبل',
+  'الطلقة المحظورة',
+  'طلقة محظورة',
+  'الجاسوس',
+  'جاسوس',
+  'حجر - ورقة - مقص',
+  'سؤال وجواب',
+  'الكرسي',
+  'كرسي',
+  'المصارعة',
+  'مصارعة',
+  'احزر الرقم',
+  'احزر',
+  'حماية القائد',
+  'الاستيلاء',
+  'استيلاء',
+  'نظرة أولى',
+  'نظرة اولى',
+  'ردة فعل سريع',
+  'ردة فعل',
+  'الحظ',
+  'جرب حضك',
+  'جرب حظك',
+  'حظ',
+  'أرقام',
+  'ارقام',
+  'دعس لاعبين',
+  'دعس',
+  'توازن',
+  'ممرات الموت',
+  'غرفة تعذيب',
+  'رهينة',
+  'رهينه',
+  'بدل مكانك',
+  'نار وثلج',
+];
+
 http
   .createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -88,6 +133,7 @@ function getDefaultData() {
     weeklyDeparted: [],
     customEvaluations: {},
     archives: [],
+    appliedReports: {},
   };
 }
 
@@ -133,6 +179,10 @@ function normalizeStatsPayload(parsed) {
         ? src.customEvaluations
         : {},
     archives: Array.isArray(src.archives) ? src.archives : defaults.archives,
+    appliedReports:
+      src.appliedReports && typeof src.appliedReports === 'object'
+        ? src.appliedReports
+        : {},
   };
 }
 
@@ -316,7 +366,9 @@ function canonicalEventName(rawEvent) {
   if (n.includes('الاستيلاء') || n.includes('استيلاء')) return 'الاستيلاء';
   if (n.includes('نظره اولي') || n.includes('نظره اولى')) return 'نظرة أولى';
   if (n.includes('رده فعل')) return 'ردة فعل سريع';
-  if (n.includes('الحظ') || n === 'حظ') return 'الحظ';
+  if (n.includes('الحظ') || n.includes('حضك') || n.includes('حظك') || n === 'حظ') {
+    return 'الحظ';
+  }
   if (n === 'ارقام' || n.includes('ارقام')) return 'أرقام';
   if (n.includes('دعس')) return 'دعس لاعبين';
   if (n.includes('توازن')) return 'توازن';
@@ -329,11 +381,51 @@ function canonicalEventName(rawEvent) {
   return cleanName(rawEvent);
 }
 
+function splitGluedKnownEvents(segment) {
+  const cleaned = cleanName(segment);
+  if (!cleaned) return [];
+
+  const nSegment = normalizeText(cleaned);
+  if (!nSegment) return [];
+
+  const matches = [];
+  const sortedPatterns = [...KNOWN_EVENT_PATTERNS].sort(
+    (a, b) => normalizeText(b).length - normalizeText(a).length
+  );
+
+  let working = ` ${nSegment} `;
+  for (const pat of sortedPatterns) {
+    const nPat = normalizeText(pat);
+    if (!nPat) continue;
+    const escaped = nPat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'gu');
+    let m;
+    while ((m = regex.exec(working)) !== null) {
+      const startIdx = m.index;
+      const endIdx = startIdx + m[0].length;
+      const overlaps = matches.some(
+        (existing) =>
+          Math.max(existing.start, startIdx) < Math.min(existing.end, endIdx)
+      );
+      if (!overlaps) {
+        matches.push({ start: startIdx, end: endIdx, text: pat });
+      }
+    }
+  }
+
+  matches.sort((a, b) => a.start - b.start);
+  if (matches.length <= 1) {
+    return [cleaned];
+  }
+
+  return matches.map((m) => cleanName(m.text)).filter(Boolean);
+}
+
 function extractEventsList(rawEventsText) {
   const cleanedRaw = String(rawEventsText || '').trim();
   if (!cleanedRaw) return [];
 
-  return cleanedRaw
+  const initialParts = cleanedRaw
     .split(/\s*(?:\+|[-–—]+|[،,;؛'’]+|\s+و\s+)\s*/u)
     .map((part) => cleanName(part))
     .filter((part) => {
@@ -355,6 +447,12 @@ function extractEventsList(rawEventsText) {
       }
       return true;
     });
+
+  const expanded = [];
+  for (const part of initialParts) {
+    expanded.push(...splitGluedKnownEvents(part));
+  }
+  return expanded;
 }
 
 function isSamePerson(a, b) {
@@ -480,17 +578,23 @@ function isParticipantsCountLine(line) {
 
 function isLeadershipLine(line) {
   const n = normalizeText(line);
-  return n.startsWith('قياده') || n.includes('قياده') || n.includes('القياده');
+  return (
+    n.startsWith('قياده') || n.includes('قياده') || n.includes('القياده')
+  );
 }
 
 function isOrganizationLine(line) {
   const n = normalizeText(line);
-  return n.startsWith('تنظيم') || n.includes('تنظيم') || n.includes('التنظيم');
+  return (
+    n.startsWith('تنظيم') || n.includes('تنظيم') || n.includes('التنظيم')
+  );
 }
 
 function isSupervisionLine(line) {
   const n = normalizeText(line);
-  return n.startsWith('اشراف') || n.includes('اشراف') || n.includes('الاشراف');
+  return (
+    n.startsWith('اشراف') || n.includes('اشراف') || n.includes('الاشراف')
+  );
 }
 
 function isParticipantsHeader(line) {
@@ -619,8 +723,18 @@ function parseReport(content) {
 
     if (activeSection === 'events') {
       const cleanedContinuation = cleanName(line);
-      if (cleanedContinuation && eventsList.length > 0 && !line.trim().startsWith('+')) {
-        eventsList[eventsList.length - 1] = `${eventsList[eventsList.length - 1]} ${cleanedContinuation}`.trim();
+      if (
+        cleanedContinuation &&
+        eventsList.length > 0 &&
+        !line.trim().startsWith('+')
+      ) {
+        const merged = `${eventsList[eventsList.length - 1]} ${cleanedContinuation}`.trim();
+        const reSplit = splitGluedKnownEvents(merged);
+        if (reSplit.length > 1) {
+          eventsList.splice(eventsList.length - 1, 1, ...reSplit);
+        } else {
+          eventsList[eventsList.length - 1] = merged;
+        }
       } else {
         eventsList.push(...extractEventsList(line));
       }
@@ -794,27 +908,120 @@ function validateReport(parsed) {
   return { isValid: errors.length === 0, errors };
 }
 
-function addStat(bucket, displayName, count) {
+function adjustStat(bucket, displayName, delta) {
   const existingKey = Object.keys(bucket).find((k) =>
     isSamePerson(bucket[k].name || k, displayName)
   );
   if (existingKey) {
-    bucket[existingKey].count += count;
+    const nextVal = Math.max(0, Number(bucket[existingKey].count || 0) + delta);
+    bucket[existingKey].count = nextVal;
     return;
   }
-  const key = normalizeText(displayName);
-  bucket[key] = { name: displayName, count };
+  if (delta > 0) {
+    const key = normalizeText(displayName);
+    bucket[key] = { name: displayName, count: delta };
+  }
 }
 
-function addEventCount(eventCountsBucket, rawEventName) {
+function adjustEventCount(eventCountsBucket, rawEventName, delta) {
   const canonical = canonicalEventName(rawEventName);
   if (!canonical) return;
   const key = normalizeText(canonical);
   if (!key) return;
   if (!eventCountsBucket[key]) {
+    if (delta <= 0) return;
     eventCountsBucket[key] = { name: canonical, count: 0 };
   }
-  eventCountsBucket[key].count += 1;
+  eventCountsBucket[key].count = Math.max(
+    0,
+    Number(eventCountsBucket[key].count || 0) + delta
+  );
+}
+
+function applyParsedReportToStats(stats, parsed, reportMessageId, botReplyMessageId = null) {
+  for (const leader of parsed.leadershipList) {
+    adjustStat(stats.leadership, leader, parsed.eventsCount);
+  }
+  for (const organizer of parsed.organizersList) {
+    adjustStat(stats.organization, organizer, parsed.eventsCount);
+  }
+  for (const supervisor of parsed.supervisionList) {
+    adjustStat(stats.supervision, supervisor, parsed.eventsCount);
+  }
+  for (const evName of parsed.eventsList) {
+    adjustEventCount(stats.eventCounts, evName, 1);
+  }
+
+  if (parsed.isJointFaction) {
+    stats.jointFactions =
+      Number(stats.jointFactions || 0) + parsed.eventsCount;
+  }
+  if (parsed.isJointAdmin) {
+    stats.jointAdmin = Number(stats.jointAdmin || 0) + parsed.eventsCount;
+  }
+
+  if (!stats.appliedReports || typeof stats.appliedReports !== 'object') {
+    stats.appliedReports = {};
+  }
+
+  stats.appliedReports[String(reportMessageId)] = {
+    reportMessageId: String(reportMessageId),
+    botReplyMessageId: botReplyMessageId ? String(botReplyMessageId) : null,
+    eventsList: parsed.eventsList,
+    eventsCount: parsed.eventsCount,
+    leadershipList: parsed.leadershipList,
+    organizersList: parsed.organizersList,
+    supervisionList: parsed.supervisionList,
+    isJointFaction: Boolean(parsed.isJointFaction),
+    isJointAdmin: Boolean(parsed.isJointAdmin),
+    appliedAt: new Date().toISOString(),
+  };
+}
+
+function revertAppliedReportFromStats(stats, reportMessageId) {
+  if (!stats.appliedReports || typeof stats.appliedReports !== 'object') {
+    return null;
+  }
+
+  const targetKey = String(reportMessageId);
+  let record = stats.appliedReports[targetKey] || null;
+  let matchedKey = record ? targetKey : null;
+
+  if (!record) {
+    for (const [k, rec] of Object.entries(stats.appliedReports)) {
+      if (rec && String(rec.botReplyMessageId) === targetKey) {
+        record = rec;
+        matchedKey = k;
+        break;
+      }
+    }
+  }
+
+  if (!record || !matchedKey) return null;
+
+  const count = Number(record.eventsCount || 0);
+  for (const leader of record.leadershipList || []) {
+    adjustStat(stats.leadership, leader, -count);
+  }
+  for (const organizer of record.organizersList || []) {
+    adjustStat(stats.organization, organizer, -count);
+  }
+  for (const supervisor of record.supervisionList || []) {
+    adjustStat(stats.supervision, supervisor, -count);
+  }
+  for (const evName of record.eventsList || []) {
+    adjustEventCount(stats.eventCounts, evName, -1);
+  }
+
+  if (record.isJointFaction) {
+    stats.jointFactions = Math.max(0, Number(stats.jointFactions || 0) - count);
+  }
+  if (record.isJointAdmin) {
+    stats.jointAdmin = Math.max(0, Number(stats.jointAdmin || 0) - count);
+  }
+
+  delete stats.appliedReports[matchedKey];
+  return record;
 }
 
 function getEventCountByKey(eventCountsBucket, eventKey) {
@@ -1098,17 +1305,52 @@ function createArchiveEntry(stats) {
   };
 }
 
+function formatAcceptedReply(parsed) {
+  let replyText =
+    `تم اعتماد التقرير واحتساب (${parsed.eventsCount}) فعاليات:\n` +
+    `- الفعاليات: ${parsed.eventsList.join(' + ')}\n` +
+    `- القيادة (${parsed.leadershipList.join('، ')}): +${parsed.eventsCount}`;
+
+  if (parsed.organizersList.length > 0) {
+    replyText += `\n- التنظيم (${parsed.organizersList.join('، ')}): +${parsed.eventsCount}`;
+  }
+  if (parsed.supervisionList.length > 0) {
+    replyText += `\n- الإشراف (${parsed.supervisionList.join('، ')}): +${parsed.eventsCount}`;
+  }
+  if (parsed.isJointFaction) {
+    replyText += `\n- مع الفصائل: +${parsed.eventsCount}`;
+  }
+  if (parsed.isJointAdmin) {
+    replyText += `\n- مع الإدارة (Admin): +${parsed.eventsCount}`;
+  }
+
+  return replyText;
+}
+
 async function safeReply(message, text) {
   try {
-    await message.reply(text);
+    return await message.reply(text);
   } catch (err) {
-    await message.channel.send(text);
+    return await message.channel.send(text);
   }
 }
 
 client.once(Events.ClientReady, async (c) => {
   console.log('Bot online:', c.user.tag);
   await loadStats();
+});
+
+client.on(Events.MessageDelete, async (deletedMessage) => {
+  try {
+    if (!deletedMessage || !deletedMessage.id) return;
+    const stats = await loadStats();
+    const reverted = revertAppliedReportFromStats(stats, deletedMessage.id);
+    if (reverted) {
+      await saveStats(stats);
+    }
+  } catch (err) {
+    console.error('MessageDelete handler error:', err);
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
@@ -1118,6 +1360,96 @@ client.on(Events.MessageCreate, async (message) => {
     const rawTrimmed = String(message.content || '').trim();
     const cmd = normalizeText(rawTrimmed);
     const isOwner = message.author.id === OWNER_ID;
+
+    if (
+      cmd.startsWith('!حذف التقرير') ||
+      cmd.startsWith('حذف التقرير')
+    ) {
+      if (!isOwner) return;
+      const refMsgId = message.reference?.messageId;
+      if (!refMsgId) {
+        await safeReply(
+          message,
+          'ردّ على رسالة التقرير أو على رسالة البوت المعتمدة واكتب `!حذف التقرير`.'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      const reverted = revertAppliedReportFromStats(stats, refMsgId);
+      if (!reverted) {
+        await safeReply(
+          message,
+          'لم يتم العثور على تقرير مسجل بهذه الرسالة.'
+        );
+        return;
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم حذف التقرير وإرجاع (${reverted.eventsCount}) فعاليات وكل ما أضيف منها.`
+      );
+      return;
+    }
+
+    if (
+      cmd.startsWith('!تعديل التقرير') ||
+      cmd.startsWith('تعديل التقرير')
+    ) {
+      if (!isOwner) return;
+      const refMsgId = message.reference?.messageId;
+      if (!refMsgId) {
+        await safeReply(
+          message,
+          'ردّ على رسالة التقرير أو رسالة البوت المعتمدة واكتب `!تعديل التقرير` متبوعاً بالتقرير الجديد في الأسطر التالية.'
+        );
+        return;
+      }
+      const newReportBody = rawTrimmed
+        .replace(/^!?\s*تعديل\s*التقرير\s*/iu, '')
+        .trim();
+      if (!newReportBody) {
+        await safeReply(
+          message,
+          'اكتب نص التقرير الجديد بعد `!تعديل التقرير`.'
+        );
+        return;
+      }
+
+      const parsedNew = parseReport(newReportBody);
+      const validation = validateReport(parsedNew);
+      if (!validation.isValid) {
+        await safeReply(
+          message,
+          'التقرير الجديد غير مكتمل أو مخالف للشروط:\n' +
+            validation.errors.map((e) => '- ' + e).join('\n')
+        );
+        return;
+      }
+
+      const stats = await loadStats();
+      const reverted = revertAppliedReportFromStats(stats, refMsgId);
+      if (!reverted) {
+        await safeReply(
+          message,
+          'لم يتم العثور على تقرير سابق مرتبط بهذه الرسالة لتعديله.'
+        );
+        return;
+      }
+
+      const targetReportId = reverted.reportMessageId || refMsgId;
+      const sentReply = await safeReply(
+        message,
+        'تم تحديث التقرير بنجاح:\n' + formatAcceptedReply(parsedNew)
+      );
+      applyParsedReportToStats(
+        stats,
+        parsedNew,
+        targetReportId,
+        sentReply ? sentReply.id : null
+      );
+      await saveStats(stats);
+      return;
+    }
 
     if (cmd.includes('التقرير الاسبوعي')) {
       if (!isOwner) return;
@@ -1187,6 +1519,7 @@ client.on(Events.MessageCreate, async (message) => {
         weeklyDeparted: [],
         customEvaluations: {},
         archives: updatedArchives,
+        appliedReports: {},
       };
 
       await saveStats(nextData);
@@ -1348,50 +1681,15 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     const stats = await loadStats();
-
-    for (const leader of parsed.leadershipList) {
-      addStat(stats.leadership, leader, parsed.eventsCount);
-    }
-    for (const organizer of parsed.organizersList) {
-      addStat(stats.organization, organizer, parsed.eventsCount);
-    }
-    for (const supervisor of parsed.supervisionList) {
-      addStat(stats.supervision, supervisor, parsed.eventsCount);
-    }
-    for (const evName of parsed.eventsList) {
-      addEventCount(stats.eventCounts, evName);
-    }
-
-    if (parsed.isJointFaction) {
-      stats.jointFactions =
-        Number(stats.jointFactions || 0) + parsed.eventsCount;
-    }
-    if (parsed.isJointAdmin) {
-      stats.jointAdmin = Number(stats.jointAdmin || 0) + parsed.eventsCount;
-    }
-
-    await saveStats(stats);
-
     await message.react('✅').catch(() => {});
-    let replyText =
-      `تم اعتماد التقرير واحتساب (${parsed.eventsCount}) فعاليات:\n` +
-      `- الفعاليات: ${parsed.eventsList.join(' + ')}\n` +
-      `- القيادة (${parsed.leadershipList.join('، ')}): +${parsed.eventsCount}`;
-
-    if (parsed.organizersList.length > 0) {
-      replyText += `\n- التنظيم (${parsed.organizersList.join('، ')}): +${parsed.eventsCount}`;
-    }
-    if (parsed.supervisionList.length > 0) {
-      replyText += `\n- الإشراف (${parsed.supervisionList.join('، ')}): +${parsed.eventsCount}`;
-    }
-    if (parsed.isJointFaction) {
-      replyText += `\n- مع الفصائل: +${parsed.eventsCount}`;
-    }
-    if (parsed.isJointAdmin) {
-      replyText += `\n- مع الإدارة (Admin): +${parsed.eventsCount}`;
-    }
-
-    await safeReply(message, replyText);
+    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
+    applyParsedReportToStats(
+      stats,
+      parsed,
+      message.id,
+      sentReply ? sentReply.id : null
+    );
+    await saveStats(stats);
   } catch (err) {
     console.error('Message handler error:', err);
   }
