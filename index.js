@@ -1411,11 +1411,60 @@ function formatAcceptedReply(parsed) {
   return replyText;
 }
 
+async function sendChunked(sendFn, text) {
+  const str = String(text || '');
+  if (!str) return null;
+
+  const MAX_LEN = 1900;
+  if (str.length <= MAX_LEN) {
+    return await sendFn(str);
+  }
+
+  const lines = str.split('\n');
+  const chunks = [];
+  let current = '';
+
+  for (const line of lines) {
+    const candidate = current ? `${current}\n${line}` : line;
+    if (candidate.length > MAX_LEN) {
+      if (current) chunks.push(current);
+      if (line.length > MAX_LEN) {
+        for (let i = 0; i < line.length; i += MAX_LEN) {
+          chunks.push(line.slice(i, i + MAX_LEN));
+        }
+        current = '';
+      } else {
+        current = line;
+      }
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) chunks.push(current);
+
+  let firstSent = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const part = chunks[i];
+    if (i === 0) {
+      firstSent = await sendFn(part);
+    } else {
+      await sendFn(part);
+    }
+  }
+  return firstSent;
+}
+
 async function safeReply(message, text) {
   try {
-    return await message.reply(text);
+    return await sendChunked((chunk) => message.reply(chunk), text);
   } catch (err) {
-    return await message.channel.send(text);
+    console.error('Reply error:', err.message || err);
+    try {
+      return await sendChunked((chunk) => message.channel.send(chunk), text);
+    } catch (err2) {
+      console.error('Channel send error:', err2.message || err2);
+      return null;
+    }
   }
 }
 
