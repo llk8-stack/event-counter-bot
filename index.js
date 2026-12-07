@@ -1411,40 +1411,377 @@ function formatAcceptedReply(parsed) {
   return replyText;
 }
 
-function splitLongText(text, maxLen = 1900) {
-  const str = String(text || '');
-  if (str.length <= maxLen) return [str];
-
-  const chunks = [];
-  let remaining = str;
-
-  while (remaining.length > maxLen) {
-    let splitIdx = remaining.lastIndexOf('\n\n', maxLen);
-    if (splitIdx <= 0) splitIdx = remaining.lastIndexOf('\n', maxLen);
-    if (splitIdx <= 0) splitIdx = maxLen;
-
-    chunks.push(remaining.slice(0, splitIdx).trim());
-    remaining = remaining.slice(splitIdx).trim();
+async function safeReply(message, text) {
+  try {
+    return await message.reply(text);
+  } catch (err) {
+    return await message.channel.send(text);
   }
-
-  if (remaining.length > 0) {
-    chunks.push(remaining);
-  }
-
-  return chunks;
 }
 
-async function sendLongMessage(message, text, maxLen = 1900) {
-  const chunks = splitLongText(text, maxLen);
-  const sent = [];
-  for (let i = 0; i < chunks.length; i++) {
-    if (i === 0) {
-      sent.push(await safeReply(message, chunks[i]));
-    } else {
-      sent.push(await message.channel.send(chunks[i]));
+client.once(Events.ClientReady, async (c) => {
+  console.log('Bot online:', c.user.tag);
+  await loadStats();
+});
+
+client.on(Events.MessageDelete, async (deletedMessage) => {
+  try {
+    if (!deletedMessage || !deletedMessage.id) return;
+    const stats = await loadStats();
+    const reverted = revertAppliedReportFromStats(stats, deletedMessage.id);
+    if (reverted) {
+      await saveStats(stats);
     }
+  } catch (err) {
+    console.error('MessageDelete handler error:', err);
   }
-  return sent;
+});
+
+client.on(Events.MessageCreate, async (message) => {
+  try {
+    if (message.author.bot) return;
+
+    const rawTrimmed = String(message.content || '').trim();
+    const cmd = normalizeText(rawTrimmed);
+    const isOwner = message.author.id === OWNER_ID;
+
+    if (
+      cmd.startsWith('!حذف التقرير') ||
+      cmd.startsWith('حذف التقرير')
+    ) {
+      if (!isOwner) return;
+      const refMsgId = message.reference?.messageId;
+      if (!refMsgId) {
+        await safeReply(
+          message,
+          'ردّ على رسالة التقرير أو على رسالة البوت المعتمدة واكتب `!حذف التقرير`.'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      const reverted = revertAppliedReportFromStats(stats, refMsgId);
+      if (!reverted) {
+        await safeReply(
+          message,
+          'لم يتم العثور على تقرير مسجل بهذه الرسالة.'
+        );
+        return;
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم حذف التقرير وإرجاع (${reverted.eventsCount}) فعاليات وكل ما أضيف منها.`
+      );
+      return;
+    }
+
+    if (
+      cmd.startsWith('!تعديل التقرير') ||
+      cmd.startsWith('تعديل التقرير')
+    ) {
+      if (!isOwner) return;
+      const refMsgId = message.reference?.messageId;
+      if (!refMsgId) {
+        await safeReply(
+          message,
+          'ردّ على رسالة التقرير أو رسالة البوت المعتمدة واكتب `!تعديل التقرير` متبوعاً بالتقرير الجديد في الأسطر التالية.'
+        );
+        return;
+      }
+      const newReportBody = rawTrimmed
+        .replace(/^!?\s*تعديل\s*التقرير\s*/iu, '')
+        .trim();
+      if (!newReportBody) {
+        await safeReply(
+          message,
+          'اكتب نص التقرير الجديد بعد `!تعديل التقرير`.'
+        );
+        return;
+      }
+
+      const parsedNew = parseReport(newReportBody);
+      const validation = validateReport(parsedNew);
+      if (!validation.isValid) {
+        await safeReply(
+          message,
+          'التقرير الجديد غير مكتمل أو مخالف للشروط:\n' +
+            validation.errors.map((e) => '- ' + e).join('\n')
+        );
+        return;
+      }
+
+      const stats = await loadStats();
+      const reverted = revertAppliedReportFromStats(stats, refMsgId);
+      if (!reverted) {
+        await safeReply(
+          message,
+          'لم يتم العثور على تقرير سابق مرتبط بهذه الرسالة لتعديله.'
+        );
+        return;
+      }
+
+      const targetReportId = reverted.reportMessageId || refMsgId;
+      const sentReply = await safeReply(
+        message,
+        'تم تحديث التقرير بنجاح:\n' + formatAcceptedReply(parsedNew)
+      );
+      applyParsedReportToStats(
+        stats,
+        parsedNew,
+        targetReportId,
+        sentReply ? sentReply.id : null
+      );
+      await saveStats(stats);
+      return;
+    }
+
+    if (cmd.includes('التقرير الاسبوعي')) {
+      if (!isOwner) return;
+      const stats = await loadStats();
+      const reportText = buildWeeklyAdminReport(stats);
+      await safeReply(message, reportText);
+      return;
+    }
+
+    if (cmd.includes('احصائيات') || cmd.includes('احصاءات')) {
+      if (!isOwner) return;
+      const stats = await loadStats();
+      const msgText = buildSimpleStatsMessage(stats);
+      await safeReply(message, msgText);
+      return;
+    }
+
+    if (cmd === '!الارشيف' || cmd === 'الارشيف' || cmd === '!ارشيف') {
+      if (!isOwner) return;
+      const stats = await loadStats();
+      const list = Array.isArray(stats.archives) ? stats.archives : [];
+      if (list.length === 0) {
+        await safeReply(message, 'لا توجد أسابيع محفوظة في الأرشيف حالياً.');
+        return;
+      }
+
+      const lines = list.slice(-10).map((entry, idx) => {
+        const num = idx + 1;
+        const dateStr = String(entry.archivedAt || '').slice(0, 10);
+        const evCount = Number(entry.weekEvents || 0);
+        const depCount = Array.isArray(entry.departedMembers)
+          ? entry.departedMembers.length
+          : 0;
+        return `${num}. أسبوع (${dateStr}) | فعاليات القيادة: ${evCount} | مغادرون: ${depCount}`;
+      });
+
+      await safeReply(
+        message,
+        `الأرشيف المحفوظ (آخر ${lines.length}):\n\n` + lines.join('\n')
+      );
+      return;
+    }
+
+    if (
+      cmd === '!ارشفه' ||
+      cmd === 'ارشفه' ||
+      cmd === '!اسبوع جديد' ||
+      cmd === 'اسبوع جديد'
+    ) {
+      if (!isOwner) return;
+      const stats = await loadStats();
+      const entry = createArchiveEntry(stats);
+      const updatedArchives = Array.isArray(stats.archives)
+        ? [...stats.archives, entry]
+        : [entry];
+
+      const nextData = {
+        leadership: {},
+        organization: {},
+        supervision: {},
+        eventCounts: {},
+        jointFactions: 0,
+        jointAdmin: 0,
+        lastWeekEvents: entry.weekEvents,
+        newMembers: [],
+        leftMembers: [],
+        weeklyDeparted: [],
+        customEvaluations: {},
+        archives: updatedArchives,
+        appliedReports: {},
+      };
+
+      await saveStats(nextData);
+      await safeReply(
+        message,
+        `تمت أرشفة الأسبوع (${entry.weekEvents} فعالية) وبدء أسبوع جديد مع إزالة المغادرين وتحديث عدد فعاليات الأسبوع الماضي إلى (${entry.weekEvents}).`
+      );
+      return;
+    }
+
+    if (cmd === '!تصفير' || cmd === 'تصفير') {
+      if (!isOwner) return;
+      const current = await loadStats();
+      const fresh = getDefaultData();
+      fresh.archives = Array.isArray(current.archives) ? current.archives : [];
+      await saveStats(fresh);
+      await safeReply(
+        message,
+        'تم تصفير بيانات الأسبوع الحالي وإزالة المغادرين مع الإبقاء على الأرشيف.'
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!عضو جديد ') || cmd.startsWith('عضو جديد ')) {
+      if (!isOwner) return;
+      const nameVal = cleanName(
+        rawTrimmed.replace(/^!?\s*عضو\s*جديد\s*/iu, '')
+      );
+      if (!nameVal) {
+        await safeReply(
+          message,
+          'اكتب اسم العضو الجديد بعد الأمر، مثال: `!عضو جديد فلان`'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      if (!isInList(nameVal, stats.newMembers)) {
+        stats.newMembers.push(nameVal);
+        await saveStats(stats);
+      }
+      await safeReply(
+        message,
+        `تمت إضافة (${nameVal}) إلى الأعضاء الجدد وإعطاؤه خانة كاملة ضمن الأعضاء.`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!مغادر ') || cmd.startsWith('مغادر ')) {
+      if (!isOwner) return;
+      const nameVal = cleanName(rawTrimmed.replace(/^!?\s*مغادر\s*/iu, ''));
+      if (!nameVal) {
+        await safeReply(
+          message,
+          'اكتب اسم المغادر بعد الأمر، مثال: `!مغادر فلان`'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      if (!isInList(nameVal, stats.weeklyDeparted)) {
+        stats.weeklyDeparted.push(nameVal);
+      }
+      if (!isInList(nameVal, stats.leftMembers)) {
+        stats.leftMembers.push(nameVal);
+      }
+      const evalKey = normalizeText(nameVal);
+      const existingEvalKey = Object.keys(stats.customEvaluations).find((k) =>
+        isSamePerson(k, nameVal)
+      );
+      if (!existingEvalKey) {
+        stats.customEvaluations[evalKey] = 'غادر';
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تسجيل (${nameVal}) كمغادر لهذا الأسبوع؛ ستُحسب فعالياته ويظهر بتقييم (غادر) هذا الأسبوع ثم يُزال في الأسبوع الجديد.`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!تقييم ') || cmd.startsWith('تقييم ')) {
+      if (!isOwner) return;
+      const rest = rawTrimmed.replace(/^!?\s*تقييم\s*/iu, '');
+      const parts = rest.split(':');
+      if (parts.length < 2) {
+        await safeReply(
+          message,
+          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
+        );
+        return;
+      }
+      const targetName = cleanName(parts[0]);
+      const evalValue = parts.slice(1).join(':').trim();
+      if (!targetName || !evalValue) {
+        await safeReply(
+          message,
+          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      stats.customEvaluations[normalizeText(targetName)] = evalValue;
+      if (
+        normalizeText(evalValue).includes('غادر') &&
+        !isInList(targetName, stats.weeklyDeparted)
+      ) {
+        stats.weeklyDeparted.push(targetName);
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
+      if (!isOwner) return;
+      const numMatch = rawTrimmed.match(/\d+/);
+      if (!numMatch) {
+        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 184`');
+        return;
+      }
+      const stats = await loadStats();
+      stats.lastWeekEvents = parseInt(numMatch[0], 10);
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
+      );
+      return;
+    }
+
+    const isTargetForum =
+      !FORUM_CHANNEL_ID ||
+      message.channel.id === FORUM_CHANNEL_ID ||
+      message.channel.parentId === FORUM_CHANNEL_ID ||
+      (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
+
+    if (!isTargetForum) return;
+
+    const looksLikeReport =
+      isEventNameLine(message.content) ||
+      cmd.includes('عدد مشاركين') ||
+      cmd.includes('عدد المشاركين') ||
+      isParticipantsHeader(message.content);
+
+    if (!looksLikeReport) return;
+
+    const parsed = parseReport(message.content);
+    const validation = validateReport(parsed);
+
+    if (!validation.isValid) {
+      await safeReply(
+        message,
+        'التقرير غير مكتمل أو مخالف للشروط:\n' +
+          validation.errors.map((e) => '- ' + e).join('\n')
+      );
+      return;
+    }
+
+    const stats = await loadStats();
+    await message.react('✅').catch(() => {});
+    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
+    applyParsedReportToStats(
+      stats,
+      parsed,
+      message.id,
+      sentReply ? sentReply.id : null
+    );
+    await saveStats(stats);
+  } catch (err) {
+    console.error('Message handler error:', err);
+  }
+});
+
+if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
+  console.error('DISCORD_TOKEN missing.');
+  process.exit(1);
 }
 
-async function safeReply(message,
+client.login(TOKEN);
