@@ -15,6 +15,8 @@ const PORT = process.env.PORT || 3000;
 
 const KURDO_NAMES = ['kurdo ali', 'kurdo', 'كوردو علي', 'كوردو'];
 const ABOOD_NAMES = ['dr abood', 'abood', 'عبوود', 'عبود', 'دكتور عبود'];
+const HAIFA_NAMES = ['queen haifa', 'queen haif', 'كوين هيفاء', 'هيفاء'];
+const ALLOWED_SUPERVISORS = [...KURDO_NAMES, ...ABOOD_NAMES, ...HAIFA_NAMES];
 
 const ALLOWED_ORGANIZERS = [
   'sir hossein',
@@ -102,6 +104,7 @@ const KNOWN_EVENT_PATTERNS = [
   'احزر الرقم',
   'احزر',
   'حماية القائد',
+  'قال القائد',
   'الاستيلاء',
   'استيلاء',
   'نظرة أولى',
@@ -532,7 +535,12 @@ function matchesAnyName(person, nameList) {
 
 function extractKnownNamesFromText(rawText) {
   const found = [];
-  const candidates = [...ALLOWED_ORGANIZERS, ...KURDO_NAMES, ...ABOOD_NAMES];
+  const candidates = [
+    ...ALLOWED_ORGANIZERS,
+    ...KURDO_NAMES,
+    ...ABOOD_NAMES,
+    ...HAIFA_NAMES,
+  ];
   const nText = normalizeText(rawText);
   if (!nText) return found;
 
@@ -815,14 +823,30 @@ function parseReport(content) {
   const supervisionList = [];
   const extraOrganizersFromAbood = [];
 
+  for (const sup of rawSupervisionList) {
+    if (!isInList(sup, leadershipList) && !isInList(sup, supervisionList)) {
+      supervisionList.push(sup);
+    }
+  }
+
   if (kurdoInParticipants && aboodInParticipants) {
-    if (!kurdoIsLeader) supervisionList.push(kurdoInParticipants);
-    if (!aboodIsLeader) extraOrganizersFromAbood.push(aboodInParticipants);
-  } else {
-    if (kurdoInParticipants && !kurdoIsLeader) {
+    if (!kurdoIsLeader && !isInList(kurdoInParticipants, supervisionList)) {
       supervisionList.push(kurdoInParticipants);
     }
-    if (aboodInParticipants && !aboodIsLeader) {
+    if (!aboodIsLeader) extraOrganizersFromAbood.push(aboodInParticipants);
+  } else {
+    if (
+      kurdoInParticipants &&
+      !kurdoIsLeader &&
+      !isInList(kurdoInParticipants, supervisionList)
+    ) {
+      supervisionList.push(kurdoInParticipants);
+    }
+    if (
+      aboodInParticipants &&
+      !aboodIsLeader &&
+      !isInList(aboodInParticipants, supervisionList)
+    ) {
       supervisionList.push(aboodInParticipants);
     }
   }
@@ -922,16 +946,11 @@ function validateReport(parsed) {
   }
 
   for (const sup of parsed.rawSupervisionList) {
-    const isKurdo = matchesAnyName(sup, KURDO_NAMES);
-    const isAbood = matchesAnyName(sup, ABOOD_NAMES);
-    if (!isKurdo && !isAbood) {
+    const isAllowedSup = matchesAnyName(sup, ALLOWED_SUPERVISORS);
+    if (!isAllowedSup) {
       errors.push(
-        `خانة اشراف مخصصة لكوردو أو عبوود فقط، ولا يُسمح بوضع (${sup}).`
+        `خانة اشراف مخصصة للإدارة المعتمدة فقط، ولا يُسمح بوضع (${sup}).`
       );
-      continue;
-    }
-    if (!isInList(sup, parsed.participantsNames)) {
-      errors.push(`المشرف (${sup}) يجب أن يكون مكتوباً ضمن اسماء المشاركين.`);
     }
   }
 
@@ -1203,44 +1222,50 @@ function buildWeeklyAdminReport(stats) {
     stats.customEvaluations
   );
 
+  const haifaLead = sumForPerson(stats.leadership, 'Queen Haifa');
+  const haifaSup = sumForPerson(stats.supervision, 'Queen Haifa');
+  const haifaEval = getEvaluationByLeadership(
+    haifaLead,
+    'Queen Haifa',
+    stats.customEvaluations
+  );
+
   const departedList = Array.isArray(stats.weeklyDeparted)
     ? stats.weeklyDeparted
     : [];
 
+  const isAdminPerson = (name) =>
+    matchesAnyName(name, KURDO_NAMES) ||
+    matchesAnyName(name, ABOOD_NAMES) ||
+    matchesAnyName(name, HAIFA_NAMES);
+
   const baseDisplayMembers = ALLOWED_ORGANIZERS.filter(
-    (n) => normalizeText(n) !== 'doctor abdullah'
+    (n) =>
+      normalizeText(n) !== 'doctor abdullah' && !matchesAnyName(n, HAIFA_NAMES)
   );
   const memberNames = [...baseDisplayMembers];
 
   if (Array.isArray(stats.newMembers)) {
     for (const extra of stats.newMembers) {
-      const isKurdo = matchesAnyName(extra, KURDO_NAMES);
-      const isAbood = matchesAnyName(extra, ABOOD_NAMES);
-      if (!isKurdo && !isAbood && !isInList(extra, memberNames)) {
+      if (!isAdminPerson(extra) && !isInList(extra, memberNames)) {
         memberNames.push(extra);
       }
     }
   }
 
   for (const dep of departedList) {
-    const isKurdo = matchesAnyName(dep, KURDO_NAMES);
-    const isAbood = matchesAnyName(dep, ABOOD_NAMES);
-    if (!isKurdo && !isAbood && !isInList(dep, memberNames)) {
+    if (!isAdminPerson(dep) && !isInList(dep, memberNames)) {
       memberNames.push(dep);
     }
   }
 
   for (const item of Object.values(stats.leadership)) {
-    const isKurdo = matchesAnyName(item.name, KURDO_NAMES);
-    const isAbood = matchesAnyName(item.name, ABOOD_NAMES);
-    if (!isKurdo && !isAbood && !isInList(item.name, memberNames)) {
+    if (!isAdminPerson(item.name) && !isInList(item.name, memberNames)) {
       memberNames.push(item.name);
     }
   }
   for (const item of Object.values(stats.organization)) {
-    const isKurdo = matchesAnyName(item.name, KURDO_NAMES);
-    const isAbood = matchesAnyName(item.name, ABOOD_NAMES);
-    if (!isKurdo && !isAbood && !isInList(item.name, memberNames)) {
+    if (!isAdminPerson(item.name) && !isInList(item.name, memberNames)) {
       memberNames.push(item.name);
     }
   }
@@ -1311,6 +1336,10 @@ function buildWeeklyAdminReport(stats) {
     `👑 القياده: ${aboodLead}\n` +
     `🎉 اشراف: ${aboodSup}\n` +
     `⭐ التقييم: ${aboodEval}\n\n` +
+    `Queen Haifa\n` +
+    `👑 القياده: ${haifaLead}\n` +
+    `🎉 اشراف: ${haifaSup}\n` +
+    `⭐ التقييم: ${haifaEval}\n\n` +
     `--------------------------------\n\n` +
     `الاعضاء:\n` +
     `------------------------\n\n` +
