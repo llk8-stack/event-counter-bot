@@ -27,7 +27,7 @@ const ALLOWED_ORGANIZERS = [
   'doctor abdullah',
   'kenano kenan',
   'dana bandar',
-  'jahan fawzi',
+  'mss riri',
   'mr yeslm',
 ];
 
@@ -1756,81 +1756,4 @@ client.on(Events.MessageCreate, async (message) => {
       stats.customEvaluations[normalizeText(targetName)] = evalValue;
       if (
         normalizeText(evalValue).includes('غادر') &&
-        !isInList(targetName, stats.weeklyDeparted)
-      ) {
-        stats.weeklyDeparted.push(targetName);
-      }
-      await saveStats(stats);
-      await safeReply(
-        message,
-        `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
-      );
-      return;
-    }
-
-    if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
-      if (!isOwner) return;
-      const numMatch = rawTrimmed.match(/\d+/);
-      if (!numMatch) {
-        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 184`');
-        return;
-      }
-      const stats = await loadStats();
-      stats.lastWeekEvents = parseInt(numMatch[0], 10);
-      await saveStats(stats);
-      await safeReply(
-        message,
-        `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
-      );
-      return;
-    }
-
-    const isTargetForum =
-      !FORUM_CHANNEL_ID ||
-      message.channel.id === FORUM_CHANNEL_ID ||
-      message.channel.parentId === FORUM_CHANNEL_ID ||
-      (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
-
-    if (!isTargetForum) return;
-
-    const looksLikeReport =
-      isEventNameLine(message.content) ||
-      cmd.includes('عدد مشاركين') ||
-      cmd.includes('عدد المشاركين') ||
-      isParticipantsHeader(message.content);
-
-    if (!looksLikeReport) return;
-
-    const parsed = parseReport(message.content);
-    const validation = validateReport(parsed);
-
-    if (!validation.isValid) {
-      await safeReply(
-        message,
-        'التقرير غير مكتمل أو مخالف للشروط:\n' +
-          validation.errors.map((e) => '- ' + e).join('\n')
-      );
-      return;
-    }
-
-    const stats = await loadStats();
-    await message.react('✅').catch(() => {});
-    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
-    applyParsedReportToStats(
-      stats,
-      parsed,
-      message.id,
-      sentReply ? sentReply.id : null
-    );
-    await saveStats(stats);
-  } catch (err) {
-    console.error('Message handler error:', err);
-  }
-});
-
-if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
-  console.error('DISCORD_TOKEN missing.');
-  process.exit(1);
-}
-
-client.login(TOKEN);
+       
