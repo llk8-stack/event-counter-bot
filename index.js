@@ -27,7 +27,6 @@ const ALLOWED_ORGANIZERS = [
   'doctor abdullah',
   'kenano kenan',
   'dana bandar',
-  'mss riri',
   'mr yeslm',
 ];
 
@@ -1756,4 +1755,4 @@ client.on(Events.MessageCreate, async (message) => {
       stats.customEvaluations[normalizeText(targetName)] = evalValue;
       if (
         normalizeText(evalValue).includes('غادر') &&
-       
+        !isInList(tar
