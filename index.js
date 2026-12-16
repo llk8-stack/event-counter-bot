@@ -1757,4 +1757,4 @@ client.on(Events.MessageCreate, async (message) => {
       await saveStats(nextData);
       await safeReply(
         message,
-        `تمت أرشفة الأسبوع 
+client.login(TOKEN);
