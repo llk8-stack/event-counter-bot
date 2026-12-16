@@ -1757,4 +1757,189 @@ client.on(Events.MessageCreate, async (message) => {
       await saveStats(nextData);
       await safeReply(
         message,
+        `تمت أرشفة الأسبوع (${entry.weekEvents} فعالية) وبدء أسبوع جديد مع إزالة الأعضاء الجدد والمغادرين وتحديث عدد فعاليات الأسبوع الماضي إلى (${entry.weekEvents}).`
+      );
+      return;
+    }
+
+    if (cmd === '!تصفير' || cmd === 'تصفير') {
+      if (!isOwner) return;
+      const current = await loadStats();
+      const fresh = getDefaultData();
+      fresh.leadership = {};
+      fresh.organization = {};
+      fresh.supervision = {};
+      fresh.eventCounts = {};
+      fresh.currentWeekEvents = 0;
+      fresh.newMembers = [];
+      fresh.leftMembers = [];
+      fresh.weeklyDeparted = [];
+      fresh.customEvaluations = {};
+      fresh.appliedReports = {};
+      fresh.archives = Array.isArray(current.archives) ? current.archives : [];
+      await saveStats(fresh);
+      await safeReply(
+        message,
+        'تم تصفير بيانات الأسبوع الحالي وإزالة الأعضاء الجدد والمغادرين مع الإبقاء على الأرشيف.'
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!عضو جديد ') || cmd.startsWith('عضو جديد ')) {
+      if (!isOwner) return;
+      const nameVal = cleanName(
+        rawTrimmed.replace(/^!?\s*عضو\s*جديد\s*/iu, '')
+      );
+      if (!nameVal) {
+        await safeReply(
+          message,
+          'اكتب اسم العضو الجديد بعد الأمر، مثال: `!عضو جديد فلان`'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      if (!isInList(nameVal, stats.newMembers)) {
+        stats.newMembers.push(nameVal);
+        await saveStats(stats);
+      }
+      await safeReply(
+        message,
+        `تمت إضافة (${nameVal}) إلى الأعضاء الجدد لهذا الأسبوع.`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!مغادر ') || cmd.startsWith('مغادر ')) {
+      if (!isOwner) return;
+      const nameVal = cleanName(rawTrimmed.replace(/^!?\s*مغادر\s*/iu, ''));
+      if (!nameVal) {
+        await safeReply(
+          message,
+          'اكتب اسم المغادر بعد الأمر، مثال: `!مغادر فلان`'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      if (!isInList(nameVal, stats.weeklyDeparted)) {
+        stats.weeklyDeparted.push(nameVal);
+      }
+      if (!isInList(nameVal, stats.leftMembers)) {
+        stats.leftMembers.push(nameVal);
+      }
+      const evalKey = normalizeText(nameVal);
+      const existingEvalKey = Object.keys(stats.customEvaluations).find((k) =>
+        isSamePerson(k, nameVal)
+      );
+      if (!existingEvalKey) {
+        stats.customEvaluations[evalKey] = 'غادر';
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تسجيل (${nameVal}) كمغادر؛ ولن يطلب البوت وضعه في التنظيم إذا شارك مع فريق آخر.`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!تقييم ') || cmd.startsWith('تقييم ')) {
+      if (!isOwner) return;
+      const rest = rawTrimmed.replace(/^!?\s*تقييم\s*/iu, '');
+      const parts = rest.split(':');
+      if (parts.length < 2) {
+        await safeReply(
+          message,
+          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
+        );
+        return;
+      }
+      const targetName = cleanName(parts[0]);
+      const evalValue = parts.slice(1).join(':').trim();
+      if (!targetName || !evalValue) {
+        await safeReply(
+          message,
+          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
+        );
+        return;
+      }
+      const stats = await loadStats();
+      stats.customEvaluations[normalizeText(targetName)] = evalValue;
+      if (
+        normalizeText(evalValue).includes('غادر') &&
+        !isInList(targetName, stats.weeklyDeparted)
+      ) {
+        stats.weeklyDeparted.push(targetName);
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
+      if (!isOwner) return;
+      const numMatch = rawTrimmed.match(/\d+/);
+      if (!numMatch) {
+        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 223`');
+        return;
+      }
+      const stats = await loadStats();
+      stats.lastWeekEvents = parseInt(numMatch[0], 10);
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
+      );
+      return;
+    }
+
+    const isTargetForum =
+      !FORUM_CHANNEL_ID ||
+      message.channel.id === FORUM_CHANNEL_ID ||
+      message.channel.parentId === FORUM_CHANNEL_ID ||
+      (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
+
+    if (!isTargetForum) return;
+
+    const looksLikeReport =
+      isEventNameLine(message.content) ||
+      cmd.includes('عدد مشاركين') ||
+      cmd.includes('عدد المشاركين') ||
+      isParticipantsHeader(message.content);
+
+    if (!looksLikeReport) return;
+
+    const stats = await loadStats();
+    const parsed = parseReport(message.content);
+    const validation = validateReport(parsed, stats);
+
+    if (!validation.isValid) {
+      await safeReply(
+        message,
+        'التقرير غير مكتمل أو مخالف للشروط:\n' +
+          validation.errors.map((e) => '- ' + e).join('\n')
+      );
+      return;
+    }
+
+    await message.react('✅').catch(() => {});
+    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
+    applyParsedReportToStats(
+      stats,
+      parsed,
+      message.id,
+      sentReply ? sentReply.id : null
+    );
+    await saveStats(stats);
+  } catch (err) {
+    console.error('Message handler error:', err);
+  }
+});
+
+if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
+  console.error('DISCORD_TOKEN missing.');
+  process.exit(1);
+}
+
 client.login(TOKEN);
