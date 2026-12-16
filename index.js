@@ -454,7 +454,6 @@ function restoreCompoundEventNames(text) {
   return out;
 }
 
-// توحيد أسماء الفعاليات ودمج الاستيلاءات والأخطاء الإملائية مع إبقاء أنواع التيزر منفصلة
 function canonicalEventName(rawEvent) {
   const restoredRaw = restoreCompoundEventNames(rawEvent);
   const n = normalizeText(restoredRaw)
@@ -463,14 +462,12 @@ function canonicalEventName(rawEvent) {
 
   if (!n) return '';
 
-  // فئات التيزر المنفصلة
   if (n.includes('تيزر جماعي')) return 'تيزر جماعي';
   if (n.includes('3vs3vs3') || n.includes('3v3v3')) return 'تيزر 3vs3vs3';
   if (n.includes('2vs2') || n.includes('2v2')) return 'تيزر 2vs2';
   if (n.includes('1vs1') || n.includes('1v1')) return 'تيزر 1vs1';
   if (n === 'تيزر' || n.includes('فايت تيزر')) return 'تيزر';
 
-  // كل أنواع الاستيلاء (حانة، جبل، مزاد، إستيلاء، استيلا...) تحت "الاستيلاء"
   if (
     n.includes('استيلا') ||
     n.includes('حانه') ||
@@ -1752,4 +1749,12 @@ client.on(Events.MessageCreate, async (message) => {
         newMembers: [],
         leftMembers: [],
         weeklyDeparted: [],
-        cu
+        customEvaluations: {},
+        archives: updatedArchives,
+        appliedReports: {},
+      };
+
+      await saveStats(nextData);
+      await safeReply(
+        message,
+        `تمت أرشفة الأسبوع 
