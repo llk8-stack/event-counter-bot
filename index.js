@@ -18,16 +18,22 @@ const ABOOD_NAMES = ['dr abood', 'abood', 'عبوود', 'عبود', 'دكتور 
 const HAIFA_NAMES = ['queen haifa', 'queen haif', 'كوين هيفاء', 'هيفاء'];
 const ALLOWED_SUPERVISORS = [...KURDO_NAMES, ...ABOOD_NAMES, ...HAIFA_NAMES];
 
-const ALLOWED_ORGANIZERS = [
-  'sir hossein',
-  'ali aim',
-  'queen haifa',
+const TEAM_MEMBERS = [
+  'Mss riri',
+  'Ali Aim',
+  'Kenano Kenan',
+  'Dana Bandar',
+  'Mr Yeslm',
+  'Doctor Abdullah',
   'wolf ekab',
+  'Nayef Ksa',
+  'Murad Albakkar',
+];
+
+const ALLOWED_ORGANIZERS = [
+  ...TEAM_MEMBERS,
   'dr abdullah',
-  'doctor abdullah',
-  'kenano kenan',
-  'dana bandar',
-  'mr yeslm',
+  'sir hossein',
 ];
 
 const KNOWN_EVENT_LABELS = [
@@ -144,19 +150,96 @@ const client = new Client({
   ],
 });
 
+function normalizeText(str) {
+  return String(str || '')
+    .replace(/<@!?(\d+)>/g, '$1')
+    .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
+    .toLowerCase()
+    .replace(/\bdr\b/gi, 'doctor')
+    .replace(/\byip\b/gi, 'vip')
+    .replace(/[أإآا]/g, 'ا')
+    .replace(/[ةه]/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[^\p{L}\p{N}\s+@./&-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanName(str) {
+  return String(str || '')
+    .replace(/<@!?(\d+)>/g, '$1')
+    .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
+    .replace(/[^\p{L}\p{N}\s+@./&-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isSamePerson(a, b) {
+  const ka = normalizeText(a);
+  const kb = normalizeText(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+
+  const tokensA = ka.split(' ').filter(Boolean);
+  const tokensB = kb.split(' ').filter(Boolean);
+
+  if (tokensA.length === tokensB.length) {
+    return tokensA.every((t, i) => t === tokensB[i]);
+  }
+  if (tokensA.length === 1) return tokensB.includes(tokensA[0]);
+  if (tokensB.length === 1) return tokensA.includes(tokensB[0]);
+  return false;
+}
+
+function isInList(person, list) {
+  return list.some((item) => isSamePerson(person, item));
+}
+
+function matchesAnyName(person, nameList) {
+  return nameList.some((n) => isSamePerson(person, n));
+}
+
 function getDefaultData() {
   return {
-    leadership: {},
+    leadership: {
+      'kurdo ali': { name: 'Kurdo ali', count: 2 },
+      'dr abood': { name: 'Dr Abood', count: 0 },
+      'queen haifa': { name: 'Queen Haifa', count: 34 },
+      'mss riri': { name: 'Mss riri', count: 11 },
+      'ali aim': { name: 'Ali Aim', count: 21 },
+      'kenano kenan': { name: 'Kenano Kenan', count: 0 },
+      'dana bandar': { name: 'Dana Bandar', count: 1 },
+      'mr yeslm': { name: 'Mr Yeslm', count: 26 },
+      'doctor abdullah': { name: 'Doctor Abdullah', count: 57 },
+      'wolf ekab': { name: 'wolf ekab', count: 3 },
+      'nayef ksa': { name: 'Nayef Ksa', count: 3 },
+      'murad albakkar': { name: 'Murad Albakkar', count: 1 },
+    },
     organization: {},
     supervision: {},
     eventCounts: {},
     jointFactions: 0,
     jointAdmin: 0,
-    lastWeekEvents: 184,
-    newMembers: [],
+    currentWeekEvents: 162,
+    lastWeekEvents: 223,
+    newMembers: ['Nayef Ksa', 'Murad Albakkar'],
     leftMembers: [],
     weeklyDeparted: [],
-    customEvaluations: {},
+    customEvaluations: {
+      'dr abood': 'لايوجد تقيم بعذر',
+      'queen haifa': 'ممتاز جدا 🔥 🔥',
+      'mss riri': 'جيد',
+      'ali aim': 'ممتاز',
+      'kenano kenan': 'ضعيف جدا',
+      'dana bandar': 'ضعيف جدا',
+      'mr yeslm': 'ممتاز',
+      'doctor abdullah': 'ممتاز جدا 🔥 🔥',
+      'wolf ekab': 'ضعييف',
+      'nayef ksa': 'جيد كمتدرب',
+      'murad albakkar': 'جيد كمتدرب',
+    },
     archives: [],
     appliedReports: {},
   };
@@ -167,25 +250,31 @@ function normalizeStatsPayload(parsed) {
   const src = parsed && typeof parsed === 'object' ? parsed : {};
   return {
     leadership:
-      src.leadership && typeof src.leadership === 'object' ? src.leadership : {},
+      src.leadership && typeof src.leadership === 'object'
+        ? src.leadership
+        : defaults.leadership,
     organization:
       src.organization && typeof src.organization === 'object'
         ? src.organization
-        : {},
+        : defaults.organization,
     supervision:
       src.supervision && typeof src.supervision === 'object'
         ? src.supervision
-        : {},
+        : defaults.supervision,
     eventCounts:
       src.eventCounts && typeof src.eventCounts === 'object'
         ? src.eventCounts
-        : {},
+        : defaults.eventCounts,
     jointFactions:
       typeof src.jointFactions === 'number'
         ? src.jointFactions
         : defaults.jointFactions,
     jointAdmin:
       typeof src.jointAdmin === 'number' ? src.jointAdmin : defaults.jointAdmin,
+    currentWeekEvents:
+      typeof src.currentWeekEvents === 'number'
+        ? src.currentWeekEvents
+        : defaults.currentWeekEvents,
     lastWeekEvents:
       typeof src.lastWeekEvents === 'number'
         ? src.lastWeekEvents
@@ -202,12 +291,12 @@ function normalizeStatsPayload(parsed) {
     customEvaluations:
       src.customEvaluations && typeof src.customEvaluations === 'object'
         ? src.customEvaluations
-        : {},
+        : defaults.customEvaluations,
     archives: Array.isArray(src.archives) ? src.archives : defaults.archives,
     appliedReports:
       src.appliedReports && typeof src.appliedReports === 'object'
         ? src.appliedReports
-        : {},
+        : defaults.appliedReports,
   };
 }
 
@@ -324,32 +413,6 @@ async function saveStats(data) {
   } catch (e) {
     console.error('Firebase save error:', e.message);
   }
-}
-
-function normalizeText(str) {
-  return String(str || '')
-    .replace(/<@!?(\d+)>/g, '$1')
-    .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
-    .toLowerCase()
-    .replace(/\bdr\b/gi, 'doctor')
-    .replace(/\byip\b/gi, 'vip')
-    .replace(/[أإآا]/g, 'ا')
-    .replace(/[ةه]/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ي')
-    .replace(/[^\p{L}\p{N}\s+@./&-]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function cleanName(str) {
-  return String(str || '')
-    .replace(/<@!?(\d+)>/g, '$1')
-    .replace(/^\s*\d+\s*[-–—.)•*]*\s*/u, '')
-    .replace(/[^\p{L}\p{N}\s+@./&-]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function protectCompoundEventNames(text) {
@@ -505,31 +568,6 @@ function extractEventsList(rawEventsText) {
     expanded.push(...splitGluedKnownEvents(part));
   }
   return expanded;
-}
-
-function isSamePerson(a, b) {
-  const ka = normalizeText(a);
-  const kb = normalizeText(b);
-  if (!ka || !kb) return false;
-  if (ka === kb) return true;
-
-  const tokensA = ka.split(' ').filter(Boolean);
-  const tokensB = kb.split(' ').filter(Boolean);
-
-  if (tokensA.length === tokensB.length) {
-    return tokensA.every((t, i) => t === tokensB[i]);
-  }
-  if (tokensA.length === 1) return tokensB.includes(tokensA[0]);
-  if (tokensB.length === 1) return tokensA.includes(tokensB[0]);
-  return false;
-}
-
-function isInList(person, list) {
-  return list.some((item) => isSamePerson(person, item));
-}
-
-function matchesAnyName(person, nameList) {
-  return nameList.some((n) => isSamePerson(person, n));
 }
 
 function extractKnownNamesFromText(rawText) {
@@ -813,41 +851,44 @@ function parseReport(content) {
   const aboodInParticipants = participantsNames.find((p) =>
     matchesAnyName(p, ABOOD_NAMES)
   );
+  const haifaInParticipants = participantsNames.find((p) =>
+    matchesAnyName(p, HAIFA_NAMES)
+  );
 
   const kurdoIsLeader =
     kurdoInParticipants && isInList(kurdoInParticipants, leadershipList);
   const aboodIsLeader =
     aboodInParticipants && isInList(aboodInParticipants, leadershipList);
+  const haifaIsLeader =
+    haifaInParticipants && isInList(haifaInParticipants, leadershipList);
 
   const supervisionList = [];
-  const extraOrganizersFromAbood = [];
-
   for (const sup of rawSupervisionList) {
     if (!isInList(sup, leadershipList) && !isInList(sup, supervisionList)) {
       supervisionList.push(sup);
     }
   }
 
-  if (kurdoInParticipants && aboodInParticipants) {
-    if (!kurdoIsLeader && !isInList(kurdoInParticipants, supervisionList)) {
-      supervisionList.push(kurdoInParticipants);
-    }
-    if (!aboodIsLeader) extraOrganizersFromAbood.push(aboodInParticipants);
-  } else {
-    if (
-      kurdoInParticipants &&
-      !kurdoIsLeader &&
-      !isInList(kurdoInParticipants, supervisionList)
-    ) {
-      supervisionList.push(kurdoInParticipants);
-    }
-    if (
-      aboodInParticipants &&
-      !aboodIsLeader &&
-      !isInList(aboodInParticipants, supervisionList)
-    ) {
-      supervisionList.push(aboodInParticipants);
-    }
+  if (
+    kurdoInParticipants &&
+    !kurdoIsLeader &&
+    !isInList(kurdoInParticipants, supervisionList)
+  ) {
+    supervisionList.push(kurdoInParticipants);
+  }
+  if (
+    aboodInParticipants &&
+    !aboodIsLeader &&
+    !isInList(aboodInParticipants, supervisionList)
+  ) {
+    supervisionList.push(aboodInParticipants);
+  }
+  if (
+    haifaInParticipants &&
+    !haifaIsLeader &&
+    !isInList(haifaInParticipants, supervisionList)
+  ) {
+    supervisionList.push(haifaInParticipants);
   }
 
   const organizersList = [];
@@ -856,12 +897,6 @@ function parseReport(content) {
     if (isInList(org, supervisionList)) continue;
     if (!isInList(org, organizersList)) {
       organizersList.push(org);
-    }
-  }
-
-  for (const extraOrg of extraOrganizersFromAbood) {
-    if (!isInList(extraOrg, organizersList)) {
-      organizersList.push(extraOrg);
     }
   }
 
@@ -878,15 +913,22 @@ function parseReport(content) {
     participantsNames,
     kurdoInParticipants,
     aboodInParticipants,
+    haifaInParticipants,
     kurdoIsLeader,
     aboodIsLeader,
+    haifaIsLeader,
     isJointFaction,
     isJointAdmin,
   };
 }
 
-function validateReport(parsed) {
+function validateReport(parsed, stats = null) {
   const errors = [];
+  const departedList = Array.isArray(stats?.weeklyDeparted)
+    ? stats.weeklyDeparted
+    : Array.isArray(stats?.leftMembers)
+    ? stats.leftMembers
+    : [];
 
   if (parsed.eventsCount === 0) {
     errors.push('لم يتم العثور على أسماء فعاليات صحيحة في خانة اسم فعالية.');
@@ -933,13 +975,21 @@ function validateReport(parsed) {
       parsed.aboodInParticipants,
       parsed.rawSupervisionList
     );
-    const aboodListedInOrg = isInList(
-      parsed.aboodInParticipants,
-      parsed.rawOrganizersList
-    );
-    if (!aboodListedInSup && !aboodListedInOrg) {
+    if (!aboodListedInSup) {
       errors.push(
         `عبوود (${parsed.aboodInParticipants}) موجود بالمشاركة وغير مكتوب في خانة اشراف.`
+      );
+    }
+  }
+
+  if (parsed.haifaInParticipants && !parsed.haifaIsLeader) {
+    const haifaListedInSup = isInList(
+      parsed.haifaInParticipants,
+      parsed.rawSupervisionList
+    );
+    if (!haifaListedInSup) {
+      errors.push(
+        `كوين هيفاء (${parsed.haifaInParticipants}) موجودة بالمشاركة وغير مكتوبة في خانة اشراف.`
       );
     }
   }
@@ -948,7 +998,7 @@ function validateReport(parsed) {
     const isAllowedSup = matchesAnyName(sup, ALLOWED_SUPERVISORS);
     if (!isAllowedSup) {
       errors.push(
-        `خانة اشراف مخصصة للإدارة المعتمدة فقط، ولا يُسمح بوضع (${sup}).`
+        `خانة اشراف مخصصة لك ولـ Kurdo ali و Queen Haifa فقط، ولا يُسمح بوضع (${sup}).`
       );
     }
   }
@@ -956,13 +1006,14 @@ function validateReport(parsed) {
   for (const participant of parsed.participantsNames) {
     if (isInList(participant, parsed.leadershipList)) continue;
     if (isInList(participant, parsed.supervisionList)) continue;
+    if (isInList(participant, departedList)) continue;
 
     const isAllowedOrg = ALLOWED_ORGANIZERS.some((allowedOrg) =>
       isSamePerson(participant, allowedOrg)
     );
     if (isAllowedOrg && !isInList(participant, parsed.organizersList)) {
       errors.push(
-        `الاسم (${participant}) من المنظمين المعتمدين وموجود في المشاركين، فيجب إضافته في خانة تنظيم.`
+        `الاسم (${participant}) من فريق الفعاليات وموجود في المشاركين، فيجب إضافته في خانة تنظيم.`
       );
     }
   }
@@ -1025,6 +1076,9 @@ function applyParsedReportToStats(
     adjustEventCount(stats.eventCounts, evName, 1);
   }
 
+  stats.currentWeekEvents =
+    Number(stats.currentWeekEvents || 0) + parsed.eventsCount;
+
   if (parsed.isJointFaction) {
     stats.jointFactions =
       Number(stats.jointFactions || 0) + parsed.eventsCount;
@@ -1085,6 +1139,11 @@ function revertAppliedReportFromStats(stats, reportMessageId) {
   for (const evName of record.eventsList || []) {
     adjustEventCount(stats.eventCounts, evName, -1);
   }
+
+  stats.currentWeekEvents = Math.max(
+    0,
+    Number(stats.currentWeekEvents || 0) - count
+  );
 
   if (record.isJointFaction) {
     stats.jointFactions = Math.max(0, Number(stats.jointFactions || 0) - count);
@@ -1195,10 +1254,7 @@ function buildSimpleStatsMessage(stats) {
     return `${idx + 1}. ${name} | قيادة: ${lead} | تنظيم: ${org} | إشراف: ${sup}`;
   });
 
-  const totalLeadershipEvents = Object.values(stats.leadership).reduce(
-    (acc, item) => acc + Number(item.count || 0),
-    0
-  );
+  const totalLeadershipEvents = Number(stats.currentWeekEvents || 0);
 
   return (
     `إحصائيات الفعاليات:\n\n` +
@@ -1231,6 +1287,8 @@ function buildWeeklyAdminReport(stats) {
 
   const departedList = Array.isArray(stats.weeklyDeparted)
     ? stats.weeklyDeparted
+    : Array.isArray(stats.leftMembers)
+    ? stats.leftMembers
     : [];
 
   const isAdminPerson = (name) =>
@@ -1238,11 +1296,7 @@ function buildWeeklyAdminReport(stats) {
     matchesAnyName(name, ABOOD_NAMES) ||
     matchesAnyName(name, HAIFA_NAMES);
 
-  const baseDisplayMembers = ALLOWED_ORGANIZERS.filter(
-    (n) =>
-      normalizeText(n) !== 'doctor abdullah' && !matchesAnyName(n, HAIFA_NAMES)
-  );
-  const memberNames = [...baseDisplayMembers];
+  const memberNames = [...TEAM_MEMBERS];
 
   if (Array.isArray(stats.newMembers)) {
     for (const extra of stats.newMembers) {
@@ -1287,12 +1341,10 @@ function buildWeeklyAdminReport(stats) {
       evalText = 'غادر';
     }
 
-    const displayName = ALLOWED_ORGANIZERS.some((a) => isSamePerson(a, rawMember))
-      ? rawMember
-          .split(' ')
-          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
-          .join(' ')
-      : rawMember;
+    const matchedTeamMember = TEAM_MEMBERS.find((m) =>
+      isSamePerson(m, rawMember)
+    );
+    const displayName = matchedTeamMember || rawMember;
 
     return (
       `${displayName}\n` +
@@ -1302,26 +1354,19 @@ function buildWeeklyAdminReport(stats) {
     );
   });
 
-  const currentWeekEvents = Object.values(stats.leadership).reduce(
-    (acc, item) => acc + Number(item.count || 0),
-    0
-  );
-  const lastWeekEvents = Number(stats.lastWeekEvents ?? 184);
+  const currentWeekEvents = Number(stats.currentWeekEvents ?? 162);
+  const lastWeekEvents = Number(stats.lastWeekEvents ?? 223);
   const jointFactions = Number(stats.jointFactions || 0);
   const jointAdmin = Number(stats.jointAdmin || 0);
   const eventDetailsText = buildEventDetailsLines(stats.eventCounts);
 
   const newMembersText =
     Array.isArray(stats.newMembers) && stats.newMembers.length > 0
-      ? stats.newMembers.join('\n')
+      ? stats.newMembers.join('\n\n')
       : 'لا يوجد';
 
   const leftMembersText =
-    departedList.length > 0
-      ? departedList.join('\n')
-      : Array.isArray(stats.leftMembers) && stats.leftMembers.length > 0
-      ? stats.leftMembers.join('\n')
-      : 'لا يوجد';
+    departedList.length > 0 ? departedList.join('\n') : '';
 
   return (
     `👑التقرير الاداري\n\n` +
@@ -1331,45 +1376,39 @@ function buildWeeklyAdminReport(stats) {
     `---------------\n` +
     `ادارة فريق فعاليات\n` +
     `ـــــــــــــــــــــــــــــ\n\n` +
-    `Dr Abood\n` +
+    ` النائب الأول:      Dr Abood\n` +
     `👑 القياده: ${aboodLead}\n` +
     `🎉 اشراف: ${aboodSup}\n` +
     `⭐ التقييم: ${aboodEval}\n\n` +
-    `Queen Haifa\n` +
-    `👑 القياده: ${haifaLead}\n` +
+    `النائبة الثانية:  Queen Haifa\n` +
+    `👑 القياده:  ${haifaLead}\n` +
     `🎉 اشراف: ${haifaSup}\n` +
     `⭐ التقييم: ${haifaEval}\n\n` +
     `--------------------------------\n\n` +
     `الاعضاء:\n` +
     `------------------------\n\n` +
     `${membersBlocks.join('\n\n')}\n\n` +
-    `اعضاء جدد:\n` +
+    `اعضاء جدد  \n` +
     `${newMembersText}\n\n` +
-    `المغادرون\n\n` +
-    `${leftMembersText}\n\n` +
+    `المغادرون\n` +
+    `${leftMembersText ? `${leftMembersText}\n\n` : '\n'}` +
+    `عدد فعاليات هاد الاسبوع: ${currentWeekEvents}\n\n` +
+    `عدد فعاليات الأسبوع الماضي: ${lastWeekEvents}\n\n` +
     `🤝 الفعاليات المشتركة\n` +
     `▫️ مع الفصائل: ${jointFactions}\n` +
     `▫️ مع الإدارة (Admin): ${jointAdmin}\n\n` +
     `📋 التفاصيل:\n` +
-    `${eventDetailsText}\n\n` +
-    `عدد فعاليات هاد الاسبوع:${currentWeekEvents}\n\n` +
-    `عدد فعاليات أسبوع الماضي: ${lastWeekEvents}\n\n` +
-    `🌟 ختام التقرير\n\n` +
-    `ونسعى خلال الفترة المقبلة إلى تطوير الأداء، ورفع مستوى الإنجاز، وتعزيز روح التعاون والعمل الجماعي، بما يحقق المزيد من النجاحات والإنجازات لفريق الفعاليات الطبية.\n\n` +
-    `معًا نحو مزيدٍ من التميز والنجاح.`
+    `${eventDetailsText}`
   );
 }
 
 function createArchiveEntry(stats) {
-  const currentWeekEvents = Object.values(stats.leadership).reduce(
-    (acc, item) => acc + Number(item.count || 0),
-    0
-  );
+  const currentWeekEvents = Number(stats.currentWeekEvents || 0);
 
   return {
     archivedAt: new Date().toISOString(),
     weekEvents: currentWeekEvents,
-    lastWeekEvents: Number(stats.lastWeekEvents ?? 184),
+    lastWeekEvents: Number(stats.lastWeekEvents ?? 223),
     jointFactions: Number(stats.jointFactions || 0),
     jointAdmin: Number(stats.jointAdmin || 0),
     leadership: stats.leadership || {},
@@ -1547,8 +1586,9 @@ client.on(Events.MessageCreate, async (message) => {
         return;
       }
 
+      const stats = await loadStats();
       const parsedNew = parseReport(newReportBody);
-      const validation = validateReport(parsedNew);
+      const validation = validateReport(parsedNew, stats);
       if (!validation.isValid) {
         await safeReply(
           message,
@@ -1558,7 +1598,6 @@ client.on(Events.MessageCreate, async (message) => {
         return;
       }
 
-      const stats = await loadStats();
       const reverted = revertAppliedReportFromStats(stats, refMsgId);
       if (!reverted) {
         await safeReply(
@@ -1645,6 +1684,7 @@ client.on(Events.MessageCreate, async (message) => {
         eventCounts: {},
         jointFactions: 0,
         jointAdmin: 0,
+        currentWeekEvents: 0,
         lastWeekEvents: entry.weekEvents,
         newMembers: [],
         leftMembers: [],
@@ -1657,7 +1697,7 @@ client.on(Events.MessageCreate, async (message) => {
       await saveStats(nextData);
       await safeReply(
         message,
-        `تمت أرشفة الأسبوع (${entry.weekEvents} فعالية) وبدء أسبوع جديد مع إزالة المغادرين وتحديث عدد فعاليات الأسبوع الماضي إلى (${entry.weekEvents}).`
+        `تمت أرشفة الأسبوع (${entry.weekEvents} فعالية) وبدء أسبوع جديد مع إزالة الأعضاء الجدد والمغادرين وتحديث عدد فعاليات الأسبوع الماضي إلى (${entry.weekEvents}).`
       );
       return;
     }
@@ -1666,11 +1706,21 @@ client.on(Events.MessageCreate, async (message) => {
       if (!isOwner) return;
       const current = await loadStats();
       const fresh = getDefaultData();
+      fresh.leadership = {};
+      fresh.organization = {};
+      fresh.supervision = {};
+      fresh.eventCounts = {};
+      fresh.currentWeekEvents = 0;
+      fresh.newMembers = [];
+      fresh.leftMembers = [];
+      fresh.weeklyDeparted = [];
+      fresh.customEvaluations = {};
+      fresh.appliedReports = {};
       fresh.archives = Array.isArray(current.archives) ? current.archives : [];
       await saveStats(fresh);
       await safeReply(
         message,
-        'تم تصفير بيانات الأسبوع الحالي وإزالة المغادرين مع الإبقاء على الأرشيف.'
+        'تم تصفير بيانات الأسبوع الحالي وإزالة الأعضاء الجدد والمغادرين مع الإبقاء على الأرشيف.'
       );
       return;
     }
@@ -1694,7 +1744,7 @@ client.on(Events.MessageCreate, async (message) => {
       }
       await safeReply(
         message,
-        `تمت إضافة (${nameVal}) إلى الأعضاء الجدد وإعطاؤه خانة كاملة ضمن الأعضاء.`
+        `تمت إضافة (${nameVal}) إلى الأعضاء الجدد لهذا الأسبوع.`
       );
       return;
     }
@@ -1726,7 +1776,7 @@ client.on(Events.MessageCreate, async (message) => {
       await saveStats(stats);
       await safeReply(
         message,
-        `تم تسجيل (${nameVal}) كمغادر لهذا الأسبوع؛ ستُحسب فعالياته ويظهر بتقييم (غادر) هذا الأسبوع ثم يُزال في الأسبوع الجديد.`
+        `تم تسجيل (${nameVal}) كمغادر؛ ولن يطلب البوت وضعه في التنظيم إذا شارك مع فريق آخر.`
       );
       return;
     }
@@ -1755,4 +1805,81 @@ client.on(Events.MessageCreate, async (message) => {
       stats.customEvaluations[normalizeText(targetName)] = evalValue;
       if (
         normalizeText(evalValue).includes('غادر') &&
-        !isInList(tar
+        !isInList(targetName, stats.weeklyDeparted)
+      ) {
+        stats.weeklyDeparted.push(targetName);
+      }
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
+      );
+      return;
+    }
+
+    if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
+      if (!isOwner) return;
+      const numMatch = rawTrimmed.match(/\d+/);
+      if (!numMatch) {
+        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 223`');
+        return;
+      }
+      const stats = await loadStats();
+      stats.lastWeekEvents = parseInt(numMatch[0], 10);
+      await saveStats(stats);
+      await safeReply(
+        message,
+        `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
+      );
+      return;
+    }
+
+    const isTargetForum =
+      !FORUM_CHANNEL_ID ||
+      message.channel.id === FORUM_CHANNEL_ID ||
+      message.channel.parentId === FORUM_CHANNEL_ID ||
+      (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
+
+    if (!isTargetForum) return;
+
+    const looksLikeReport =
+      isEventNameLine(message.content) ||
+      cmd.includes('عدد مشاركين') ||
+      cmd.includes('عدد المشاركين') ||
+      isParticipantsHeader(message.content);
+
+    if (!looksLikeReport) return;
+
+    const stats = await loadStats();
+    const parsed = parseReport(message.content);
+    const validation = validateReport(parsed, stats);
+
+    if (!validation.isValid) {
+      await safeReply(
+        message,
+        'التقرير غير مكتمل أو مخالف للشروط:\n' +
+          validation.errors.map((e) => '- ' + e).join('\n')
+      );
+      return;
+    }
+
+    await message.react('✅').catch(() => {});
+    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
+    applyParsedReportToStats(
+      stats,
+      parsed,
+      message.id,
+      sentReply ? sentReply.id : null
+    );
+    await saveStats(stats);
+  } catch (err) {
+    console.error('Message handler error:', err);
+  }
+});
+
+if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
+  console.error('DISCORD_TOKEN missing.');
+  process.exit(1);
+}
+
+client.login(TOKEN);
