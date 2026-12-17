@@ -13,9 +13,9 @@ const FIREBASE_DB_URL = (
 const DATA_FILE = './stats.json';
 const PORT = process.env.PORT || 3000;
 
-const KURDO_NAMES = ['kurdo ali', 'kurdo', 'كوردو علي', 'كوردو'];
-const ABOOD_NAMES = ['dr abood', 'abood', 'عبوود', 'عبود', 'دكتور عبود'];
-const HAIFA_NAMES = ['queen haifa', 'queen haif', 'كوين هيفاء', 'هيفاء'];
+const KURDO_NAMES = ['kurdo ali', 'كوردو علي'];
+const ABOOD_NAMES = ['dr abood', 'doctor abood', 'دكتور عبود', 'عبوود'];
+const HAIFA_NAMES = ['queen haifa', 'queen haif', 'كوين هيفاء'];
 const ALLOWED_SUPERVISORS = [...KURDO_NAMES, ...ABOOD_NAMES, ...HAIFA_NAMES];
 
 const TEAM_MEMBERS = [
@@ -207,17 +207,7 @@ function isSamePerson(a, b) {
   const ka = normalizeText(a);
   const kb = normalizeText(b);
   if (!ka || !kb) return false;
-  if (ka === kb) return true;
-
-  const tokensA = ka.split(' ').filter(Boolean);
-  const tokensB = kb.split(' ').filter(Boolean);
-
-  if (tokensA.length === tokensB.length) {
-    return tokensA.every((t, i) => t === tokensB[i]);
-  }
-  if (tokensA.length === 1) return tokensB.includes(tokensA[0]);
-  if (tokensB.length === 1) return tokensA.includes(tokensB[0]);
-  return false;
+  return ka === kb;
 }
 
 function isInList(person, list) {
@@ -1768,178 +1758,3 @@ client.on(Events.MessageCreate, async (message) => {
       const fresh = getDefaultData();
       fresh.leadership = {};
       fresh.organization = {};
-      fresh.supervision = {};
-      fresh.eventCounts = {};
-      fresh.currentWeekEvents = 0;
-      fresh.newMembers = [];
-      fresh.leftMembers = [];
-      fresh.weeklyDeparted = [];
-      fresh.customEvaluations = {};
-      fresh.appliedReports = {};
-      fresh.archives = Array.isArray(current.archives) ? current.archives : [];
-      await saveStats(fresh);
-      await safeReply(
-        message,
-        'تم تصفير بيانات الأسبوع الحالي وإزالة الأعضاء الجدد والمغادرين مع الإبقاء على الأرشيف.'
-      );
-      return;
-    }
-
-    if (cmd.startsWith('!عضو جديد ') || cmd.startsWith('عضو جديد ')) {
-      if (!isOwner) return;
-      const nameVal = cleanName(
-        rawTrimmed.replace(/^!?\s*عضو\s*جديد\s*/iu, '')
-      );
-      if (!nameVal) {
-        await safeReply(
-          message,
-          'اكتب اسم العضو الجديد بعد الأمر، مثال: `!عضو جديد فلان`'
-        );
-        return;
-      }
-      const stats = await loadStats();
-      if (!isInList(nameVal, stats.newMembers)) {
-        stats.newMembers.push(nameVal);
-        await saveStats(stats);
-      }
-      await safeReply(
-        message,
-        `تمت إضافة (${nameVal}) إلى الأعضاء الجدد لهذا الأسبوع.`
-      );
-      return;
-    }
-
-    if (cmd.startsWith('!مغادر ') || cmd.startsWith('مغادر ')) {
-      if (!isOwner) return;
-      const nameVal = cleanName(rawTrimmed.replace(/^!?\s*مغادر\s*/iu, ''));
-      if (!nameVal) {
-        await safeReply(
-          message,
-          'اكتب اسم المغادر بعد الأمر، مثال: `!مغادر فلان`'
-        );
-        return;
-      }
-      const stats = await loadStats();
-      if (!isInList(nameVal, stats.weeklyDeparted)) {
-        stats.weeklyDeparted.push(nameVal);
-      }
-      if (!isInList(nameVal, stats.leftMembers)) {
-        stats.leftMembers.push(nameVal);
-      }
-      const evalKey = normalizeText(nameVal);
-      const existingEvalKey = Object.keys(stats.customEvaluations).find((k) =>
-        isSamePerson(k, nameVal)
-      );
-      if (!existingEvalKey) {
-        stats.customEvaluations[evalKey] = 'غادر';
-      }
-      await saveStats(stats);
-      await safeReply(
-        message,
-        `تم تسجيل (${nameVal}) كمغادر؛ ولن يطلب البوت وضعه في التنظيم إذا شارك مع فريق آخر.`
-      );
-      return;
-    }
-
-    if (cmd.startsWith('!تقييم ') || cmd.startsWith('تقييم ')) {
-      if (!isOwner) return;
-      const rest = rawTrimmed.replace(/^!?\s*تقييم\s*/iu, '');
-      const parts = rest.split(':');
-      if (parts.length < 2) {
-        await safeReply(
-          message,
-          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
-        );
-        return;
-      }
-      const targetName = cleanName(parts[0]);
-      const evalValue = parts.slice(1).join(':').trim();
-      if (!targetName || !evalValue) {
-        await safeReply(
-          message,
-          'الصيغة الصحيحة: `!تقييم اسم العضو: نص التقييم`'
-        );
-        return;
-      }
-      const stats = await loadStats();
-      stats.customEvaluations[normalizeText(targetName)] = evalValue;
-      if (
-        normalizeText(evalValue).includes('غادر') &&
-        !isInList(targetName, stats.weeklyDeparted)
-      ) {
-        stats.weeklyDeparted.push(targetName);
-      }
-      await saveStats(stats);
-      await safeReply(
-        message,
-        `تم تحديث تقييم (${targetName}) إلى: ${evalValue}`
-      );
-      return;
-    }
-
-    if (cmd.startsWith('!اسبوع ماضي ') || cmd.startsWith('اسبوع ماضي ')) {
-      if (!isOwner) return;
-      const numMatch = rawTrimmed.match(/\d+/);
-      if (!numMatch) {
-        await safeReply(message, 'اكتب رقماً صحيحاً، مثال: `!اسبوع ماضي 223`');
-        return;
-      }
-      const stats = await loadStats();
-      stats.lastWeekEvents = parseInt(numMatch[0], 10);
-      await saveStats(stats);
-      await safeReply(
-        message,
-        `تم تحديث عدد فعاليات الأسبوع الماضي إلى: ${stats.lastWeekEvents}`
-      );
-      return;
-    }
-
-    const isTargetForum =
-      !FORUM_CHANNEL_ID ||
-      message.channel.id === FORUM_CHANNEL_ID ||
-      message.channel.parentId === FORUM_CHANNEL_ID ||
-      (message.channel.parent && message.channel.parent.id === FORUM_CHANNEL_ID);
-
-    if (!isTargetForum) return;
-
-    const looksLikeReport =
-      isEventNameLine(message.content) ||
-      cmd.includes('عدد مشاركين') ||
-      cmd.includes('عدد المشاركين') ||
-      isParticipantsHeader(message.content);
-
-    if (!looksLikeReport) return;
-
-    const stats = await loadStats();
-    const parsed = parseReport(message.content);
-    const validation = validateReport(parsed, stats);
-
-    if (!validation.isValid) {
-      await safeReply(
-        message,
-        'التقرير غير مكتمل أو مخالف للشروط:\n' +
-          validation.errors.map((e) => '- ' + e).join('\n')
-      );
-      return;
-    }
-
-    await message.react('✅').catch(() => {});
-    const sentReply = await safeReply(message, formatAcceptedReply(parsed));
-    applyParsedReportToStats(
-      stats,
-      parsed,
-      message.id,
-      sentReply ? sentReply.id : null
-    );
-    await saveStats(stats);
-  } catch (err) {
-    console.error('Message handler error:', err);
-  }
-});
-
-if (!TOKEN || TOKEN === 'ضع_توكن_البوت_هنا') {
-  console.error('DISCORD_TOKEN missing.');
-  process.exit(1);
-}
-
-client.login(TOKEN);
